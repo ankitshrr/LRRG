@@ -1,7 +1,16 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowRight, Check, Copy, Loader2, Sparkles } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { ArrowRight, Check, Copy, Loader2, Sparkles, Upload } from 'lucide-react';
 import type { CodeLine } from '../engine/videoMath';
 import { convertLyricsToPythonOptions } from '../engine/lyricConverter';
+
+function parseUploadedLyricsFile(raw: string): string {
+  // Strip LRC timestamps like [00:12.34] and metadata tags like [ar:...]
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\[(?:ar|ti|al|by|offset|length):.*\]$/i, '').replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, '').trim())
+    .filter(Boolean)
+    .join('\n');
+}
 
 interface LyricsConverterViewProps {
   duration: number;
@@ -42,6 +51,15 @@ export const LyricsConverterView: React.FC<LyricsConverterViewProps> = ({
 }) => {
   const [rawLyrics, setRawLyrics] = useState(initialLyrics || SAMPLE_RAW_LYRICS);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleUploadLyricFile = async (file: File) => {
+    const text = await file.text();
+    const cleaned = parseUploadedLyricsFile(text);
+    if (cleaned) {
+      setRawLyrics(cleaned);
+    }
+  };
 
   const options = useMemo(
     () => convertLyricsToPythonOptions(rawLyrics, duration, drop),
@@ -65,13 +83,34 @@ export const LyricsConverterView: React.FC<LyricsConverterViewProps> = ({
               One sung phrase per line, kept to 35 characters or fewer so it stays readable on a phone screen.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setRawLyrics(SAMPLE_RAW_LYRICS)}
-            className="h-8 px-3 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs text-slate-200 cursor-pointer whitespace-nowrap"
-          >
-            Load Sample Lyrics
-          </button>
+          <div className="flex items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".txt,.lrc,text/plain"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleUploadLyricFile(file);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="h-8 px-3 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Upload .txt / .lrc</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRawLyrics(SAMPLE_RAW_LYRICS)}
+              className="h-8 px-3 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs text-slate-200 cursor-pointer whitespace-nowrap"
+            >
+              Load Sample Lyrics
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

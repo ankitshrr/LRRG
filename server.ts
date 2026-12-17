@@ -23,6 +23,22 @@ const __dirname = path.dirname(__filename);
 const app = express();
 app.use(express.json({ limit: '25mb' }));
 
+function extractJsonObject<T>(raw: string): T | null {
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace === -1 || lastBrace <= firstBrace) return null;
+  try {
+    return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
+  } catch {
+    return null;
+  }
+}
+
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, groqConfigured: Boolean(process.env.GROQ_API_KEY?.trim()) });
 });
@@ -70,12 +86,13 @@ async function alignWithGroqLlmFallback(
     body: JSON.stringify({
       model: 'openai/gpt-oss-20b',
       temperature: 0.1,
-      response_format: { type: 'json_object' },
+      reasoning_effort: 'low',
+      max_completion_tokens: 1400,
       messages: [
         {
           role: 'system',
           content:
-            'You align poetic Python lyric lines to audio timestamps from Whisper. Return strictly JSON: {"timings":[{"idx":number,"start":number,"end":number}]}. Keep timestamps monotonic inside [0, duration] and match when each line is actually sung.',
+            'You align poetic Python lyric lines to audio timestamps from Whisper. Output ONLY valid JSON (no markdown): {"timings":[{"idx":number,"start":number,"end":number}]}. Keep timestamps monotonic inside [0, duration] and match when each line is actually sung.',
         },
         {
           role: 'user',
@@ -92,10 +109,10 @@ async function alignWithGroqLlmFallback(
   const content = payload.choices?.[0]?.message?.content;
   if (!content) return null;
 
-  const parsed = JSON.parse(content) as {
+  const parsed = extractJsonObject<{
     timings?: Array<{ idx?: number; start?: number; end?: number }>;
-  };
-  if (!Array.isArray(parsed.timings)) return null;
+  }>(content);
+  if (!parsed || !Array.isArray(parsed.timings)) return null;
 
   const map = new Map<number, { start: number; end: number }>();
   for (const item of parsed.timings) {
@@ -141,12 +158,13 @@ async function formatTranscribedPhrasesWithGroq(
     body: JSON.stringify({
       model: 'openai/gpt-oss-20b',
       temperature: 0.2,
-      response_format: { type: 'json_object' },
+      reasoning_effort: 'low',
+      max_completion_tokens: 1400,
       messages: [
         {
           role: 'system',
           content:
-            'You convert timed song phrases into poetic Python code for a 9:16 video. Return strictly JSON: {"fileName":"<title>.py","codes":["line0","line1",...]}. Keep the exact same array length and order as the input phrases. Preserve the sung words in order. Each line must be <= 35 characters including indentation. Line 0: def <phrase>(<arg>): (no indent). Middle lines: 4 spaces indent (variable = "phrase", call("phrase"), if cond:, while state:, or # adlib). Last line: 4 spaces indent return "closing". Derive fileName from the song lyrics (not literal "title.py"). If lyrics are non-Latin script (like Devanagari), romanize them naturally.',
+            'Convert timed song phrases into poetic Python code for a 9:16 video. Output ONLY valid JSON (no markdown): {"fileName":"song_name.py","codes":["line0","line1",...]}. Keep the EXACT same array length and order as the input phrases. Preserve sung words in order. Each line <= 35 chars including indent. Line 0: def <phrase>(<arg>): (no indent). Middle lines: 4 spaces indent (var = "phrase", call("phrase"), if cond:, while state:, or # adlib). Last line: 4 spaces indent return "closing". If non-Latin script, romanize naturally.',
         },
         {
           role: 'user',
@@ -163,8 +181,8 @@ async function formatTranscribedPhrasesWithGroq(
   const content = payload.choices?.[0]?.message?.content;
   if (!content) return null;
 
-  const parsed = JSON.parse(content) as { fileName?: string; codes?: string[] };
-  if (!Array.isArray(parsed.codes) || parsed.codes.length !== phrases.length) {
+  const parsed = extractJsonObject<{ fileName?: string; codes?: string[] }>(content);
+  if (!parsed || !Array.isArray(parsed.codes) || parsed.codes.length !== phrases.length) {
     return null;
   }
 
@@ -297,7 +315,7 @@ app.post('/api/sync-lyrics', async (req, res) => {
         (typeof s.no_speech_prob !== 'number' || s.no_speech_prob < 0.9),
     );
     const activeSegSource = speechSegments.length > 0 ? speechSegments : rawSegments;
-    const segments: WhisperSegment[] = activeSegSource
+    let segments: WhisperSegment[] = activeSegSource
       .filter((s) => typeof s.start === 'number' && typeof s.end === 'number' && s.text)
       .map((s) => ({
         text: String(s.text).trim(),
@@ -316,7 +334,22 @@ app.post('/api/sync-lyrics', async (req, res) => {
         end: Number(w.end),
       }));
 
+    if (segments.length === 0 && words.length === 0 && typeof data.text === 'string' && data.text.trim()) {
+      segments = [{ text: data.text.trim(), start: 0, end: duration }];
+    }
+
     if (Array.isArray(lines) && lines.length > 0) {
+      if (words.length === 0 && segments.length === 0) {
+        res.json({
+          method: 'no-speech',
+          noSpeech: true,
+          transcript: data.text ?? '',
+          words: [],
+          segments: [],
+          lines: [],
+        });
+        return;
+      }
       // Check direct word overlap ratio; if lyrics & audio share words, deterministic DP is exact.
       const lineWords = new Set(lines.flatMap((l) => extractSpokenWords(l.code)));
       const whisperWordSet = new Set(words.flatMap((w) => extractSpokenWords(w.word)));

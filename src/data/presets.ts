@@ -89,15 +89,51 @@ export interface ViralCameraPreset {
 
 export const VIRAL_CAMERA_PRESETS: ViralCameraPreset[] = [
   {
-    id: 'cinematic-pullback',
-    label: 'Cinematic 3D Pullback',
-    tag: 'Balanced 3D',
+    id: 'cinematic-dolly',
+    label: 'Cinematic Dolly & Tilt',
+    tag: 'Hero 3D',
     points: [
-      { tNorm: 0, zoom: 0.84, turn: -9, tilt: -2 },
-      { tNorm: 0.28, zoom: 0.9, turn: 5, tilt: 1.5 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 0.98, turn: -3, tilt: -1 },
-      { tNorm: 0.78, zoom: 0.86, turn: -9, tilt: -2 },
-      { tNorm: 1, zoom: 0.92, turn: 6, tilt: 1.5 },
+      { tNorm: 0, zoom: 0.82, turn: 10, tilt: 3 },
+      { tNorm: 0.28, zoom: 0.9, turn: 4, tilt: 1.5 },
+      { tNorm: 0.5, anchorDrop: true, zoom: 1.06, turn: -2, tilt: 0 },
+      { tNorm: 0.78, zoom: 0.96, turn: -9, tilt: -2.5 },
+      { tNorm: 1, zoom: 1.02, turn: -5, tilt: -1.5 },
+    ],
+  },
+  {
+    id: 'viral-snap-zoom',
+    label: 'Viral TikTok Snap-Zoom',
+    tag: 'Punchy drop',
+    points: [
+      { tNorm: 0, zoom: 0.86, turn: -9, tilt: -2.5 },
+      { tNorm: 0.3, zoom: 0.8, turn: 8, tilt: 2 },
+      { tNorm: 0.5, anchorDrop: true, zoom: 1.12, turn: -3, tilt: -1 },
+      { tNorm: 0.76, zoom: 0.9, turn: -10, tilt: -2.5 },
+      { tNorm: 1, zoom: 0.98, turn: 6, tilt: 2 },
+    ],
+  },
+  {
+    id: 'whip-pan-drop',
+    label: 'Beat Drop Whip-Pan',
+    tag: '3D swing',
+    points: [
+      { tNorm: 0, zoom: 0.84, turn: -12, tilt: -3 },
+      { tNorm: 0.32, zoom: 0.88, turn: -8, tilt: -2 },
+      { tNorm: 0.5, anchorDrop: true, zoom: 1.04, turn: 11, tilt: 3 },
+      { tNorm: 0.76, zoom: 0.92, turn: 3, tilt: 1 },
+      { tNorm: 1, zoom: 0.96, turn: -7, tilt: -2 },
+    ],
+  },
+  {
+    id: 'classic-3d-orbit',
+    label: 'Classic 3D Orbit',
+    tag: 'Balanced',
+    points: [
+      { tNorm: 0, zoom: 0.85, turn: -10, tilt: -3 },
+      { tNorm: 0.25, zoom: 0.94, turn: 5, tilt: 2 },
+      { tNorm: 0.5, anchorDrop: true, zoom: 1.04, turn: -2, tilt: -1 },
+      { tNorm: 0.76, zoom: 0.88, turn: -9, tilt: -2.5 },
+      { tNorm: 1, zoom: 0.96, turn: 7, tilt: 2 },
     ],
   },
   {
@@ -107,54 +143,30 @@ export const VIRAL_CAMERA_PRESETS: ViralCameraPreset[] = [
     points: [
       { tNorm: 0, zoom: 0.8, turn: -10, tilt: -2 },
       { tNorm: 0.28, zoom: 0.87, turn: -4, tilt: -1 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 0.95, turn: 6, tilt: 2 },
-      { tNorm: 0.78, zoom: 0.84, turn: 9, tilt: 2 },
-      { tNorm: 1, zoom: 0.9, turn: -5, tilt: -1 },
-    ],
-  },
-  {
-    id: 'beat-snap-in',
-    label: 'Beat Drop Snap-In',
-    tag: 'Punchy drop',
-    points: [
-      { tNorm: 0, zoom: 0.88, turn: -7, tilt: -2 },
-      { tNorm: 0.3, zoom: 0.8, turn: 8, tilt: 2 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 1.0, turn: -2, tilt: 0 },
-      { tNorm: 0.76, zoom: 0.85, turn: -8, tilt: -2 },
-      { tNorm: 1, zoom: 0.93, turn: 5, tilt: 1 },
-    ],
-  },
-  {
-    id: 'slow-dolly',
-    label: 'Slow Studio Dolly',
-    tag: 'Smooth build',
-    points: [
-      { tNorm: 0, zoom: 0.78, turn: 9, tilt: 2 },
-      { tNorm: 0.3, zoom: 0.85, turn: 4, tilt: 1 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 0.93, turn: -2, tilt: 0 },
-      { tNorm: 0.78, zoom: 0.97, turn: -8, tilt: -2 },
-      { tNorm: 1, zoom: 0.91, turn: -4, tilt: -1 },
+      { tNorm: 0.5, anchorDrop: true, zoom: 0.98, turn: 6, tilt: 2 },
+      { tNorm: 0.78, zoom: 0.85, turn: 9, tilt: 2 },
+      { tNorm: 1, zoom: 0.92, turn: -5, tilt: -1 },
     ],
   },
   {
     id: 'gentle-orbit',
-    label: 'Gentle Reading Orbit',
+    label: 'Gentle Reading Drift',
     tag: 'Ultra legible',
     points: [
-      { tNorm: 0, zoom: 0.84, turn: -5, tilt: -1 },
-      { tNorm: 0.3, zoom: 0.88, turn: 3, tilt: 1 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 0.94, turn: -2, tilt: 0 },
-      { tNorm: 0.78, zoom: 0.86, turn: 4, tilt: 1 },
-      { tNorm: 1, zoom: 0.9, turn: -3, tilt: -1 },
+      { tNorm: 0, zoom: 0.86, turn: -5, tilt: -1 },
+      { tNorm: 0.3, zoom: 0.9, turn: 3, tilt: 1 },
+      { tNorm: 0.5, anchorDrop: true, zoom: 0.96, turn: -2, tilt: 0 },
+      { tNorm: 0.78, zoom: 0.88, turn: 4, tilt: 1 },
+      { tNorm: 1, zoom: 0.92, turn: -3, tilt: -1 },
     ],
   },
 ];
 
 export const DEFAULT_CAMERA_FOR_TEMPLATE: Record<StageTemplateId, string> = {
   'floating-3d': 'floating-depth',
-  'vscode-window': 'cinematic-pullback',
+  'vscode-window': 'cinematic-dolly',
   'vscode-terminal': 'gentle-orbit',
-  'vscode-glass': 'slow-dolly',
+  'vscode-glass': 'classic-3d-orbit',
 };
 
 export const SONG_PRESETS: SongPreset[] = [

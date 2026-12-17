@@ -624,15 +624,22 @@ export default function App() {
       fileName?: string;
       transcribeOnly?: boolean;
     }): Promise<boolean> => {
-      if (!audioBuffer) {
+      const buf = audioBufferRef.current;
+      if (!buf) {
         showNotice('Upload or load an audio track first to sync lyrics.');
         return false;
       }
+
+      syncAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      syncAbortRef.current = ctrl;
+
       setIsAutoSyncing(true);
       const cur = projectRef.current;
+      const activeOffset = clipOffsetRef.current;
       lastSyncedWindowRef.current = {
-        buffer: audioBuffer,
-        offset: clipOffset,
+        buffer: buf,
+        offset: activeOffset,
         duration: cur.duration,
       };
       const linesToSync = options?.transcribeOnly
@@ -640,10 +647,11 @@ export default function App() {
         : options?.targetLines ?? cur.lines;
 
       try {
-        const wavBase64 = encodeAudioClipToWavBase64(audioBuffer, clipOffset, cur.duration);
+        const wavBase64 = encodeAudioClipToWavBase64(buf, activeOffset, cur.duration);
         const res = await fetch('/api/sync-lyrics', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
           body: JSON.stringify({
             audioBase64: wavBase64,
             duration: cur.duration,
@@ -651,6 +659,7 @@ export default function App() {
             lines: linesToSync,
           }),
         });
+        if (ctrl.signal.aborted) return false;
 
         const isJson = res.headers.get('content-type')?.includes('application/json');
         const data = isJson
@@ -658,10 +667,17 @@ export default function App() {
               lines?: CodeLine[];
               fileName?: string;
               error?: string;
+              noSpeech?: boolean;
             })
           : {};
 
-        if (res.ok && isJson && Array.isArray(data.lines) && data.lines.length > 0) {
+        if (
+          res.ok &&
+          isJson &&
+          !data.noSpeech &&
+          Array.isArray(data.lines) &&
+          data.lines.length > 0
+        ) {
           setProject((prev) => ({
             ...prev,
             fileName: options?.fileName ?? data.fileName ?? prev.fileName,
@@ -678,7 +694,7 @@ export default function App() {
         const apiMissing = res.status === 404 || !isJson;
         if (linesToSync && linesToSync.length > 0) {
           const localAnalysis =
-            analysis ?? analyzeAudioBuffer(audioBuffer, 160, clipOffset, cur.duration);
+            analysis ?? analyzeAudioBuffer(buf, 160, activeOffset, cur.duration);
           const fallbackLines = alignLinesToVocalEnergy(
             linesToSync,
             localAnalysis.vocalCurve,
@@ -692,9 +708,11 @@ export default function App() {
           showNotice(
             apiMissing
               ? 'Restart "npm run dev" to enable Groq Whisper — aligned locally for now'
-              : data?.error
-                ? `AI sync unavailable — aligned ${fallbackLines.length} lines to vocal energy`
-                : `Aligned ${fallbackLines.length} lines to vocal energy`,
+              : data.noSpeech
+                ? `No clear vocals heard — aligned ${fallbackLines.length} lines to audio energy`
+                : data?.error
+                  ? `AI sync unavailable — aligned ${fallbackLines.length} lines to vocal energy`
+                  : `Aligned ${fallbackLines.length} lines to vocal energy`,
           );
           return true;
         }
@@ -702,13 +720,14 @@ export default function App() {
         showNotice(
           apiMissing
             ? 'Backend /api/sync-lyrics not loaded — restart "npm run dev" in your terminal'
-            : data?.error || 'Could not sync lyrics automatically.',
+            : data?.error || 'No vocals detected in this audio clip.',
         );
         return false;
-      } catch {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return false;
         if (linesToSync && linesToSync.length > 0) {
           const localAnalysis =
-            analysis ?? analyzeAudioBuffer(audioBuffer, 160, clipOffset, cur.duration);
+            analysis ?? analyzeAudioBuffer(buf, 160, activeOffset, cur.duration);
           const fallbackLines = alignLinesToVocalEnergy(
             linesToSync,
             localAnalysis.vocalCurve,
@@ -725,10 +744,12 @@ export default function App() {
         showNotice('Auto-sync failed. Try Tap Sync for manual timing.');
         return false;
       } finally {
-        setIsAutoSyncing(false);
+        if (syncAbortRef.current === ctrl) {
+          setIsAutoSyncing(false);
+        }
       }
     },
-    [analysis, audioBuffer, clipOffset, showNotice],
+    [analysis, showNotice],
   );
 
   // Keyboard shortcuts
