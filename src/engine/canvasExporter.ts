@@ -293,11 +293,12 @@ export async function exportVideoToWebm(
       ctx.restore();
       ctx.restore();
     } else {
-      // Minimal Floating 3D fallback
-      const leftPx = 90 * scaleFactor;
-      const topPx = 900 * scaleFactor;
-      const originX = 360 * scaleFactor;
-      const originY = 42 * scaleFactor;
+      // Enhanced Floating 3D Minimal (no VS Code chrome)
+      const leftPx = 84 * scaleFactor;
+      const topPx = 780 * scaleFactor;
+      const originX = 420 * scaleFactor;
+      const originY = 60 * scaleFactor;
+      const isPostDrop = state.dark > 0.5;
 
       ctx.save();
       ctx.translate(leftPx + originX, topPx + originY);
@@ -310,30 +311,60 @@ export async function exportVideoToWebm(
       const fontSize = project.fontSize * scaleFactor;
       ctx.translate(0, -state.scrollOffset * lineHeight);
 
-      ctx.font = `500 ${Math.round(28 * scaleFactor)}px "JetBrains Mono", monospace`;
-      ctx.fillStyle = state.commentColor;
-      ctx.textBaseline = 'middle';
-      ctx.fillText(project.fileName, 0, -90 * scaleFactor);
+      // Minimal floating filename pill
+      ctx.font = `500 ${Math.round(24 * scaleFactor)}px "JetBrains Mono", monospace`;
+      const pillTextW = ctx.measureText(project.fileName).width;
+      const pillW = pillTextW + 58 * scaleFactor;
+      const pillH = 44 * scaleFactor;
+      const pillY = -96 * scaleFactor;
+      drawRoundedRect(ctx, 0, pillY, pillW, pillH, pillH / 2);
+      ctx.fillStyle = isPostDrop ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.06)';
+      ctx.fill();
+      ctx.lineWidth = 1.5 * scaleFactor;
+      ctx.strokeStyle = isPostDrop ? `${state.accentGlowColor}55` : 'rgba(15,23,42,0.12)';
+      ctx.stroke();
 
+      ctx.beginPath();
+      ctx.arc(22 * scaleFactor, pillY + pillH / 2, 5 * scaleFactor, 0, Math.PI * 2);
+      ctx.fillStyle = isPostDrop ? state.accentGlowColor : state.statusBarColor;
+      ctx.fill();
+
+      ctx.fillStyle = isPostDrop ? state.cursorColor : state.commentColor;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(project.fileName, 38 * scaleFactor, pillY + pillH / 2);
+
+      const rowW = 940 * scaleFactor;
       for (const line of state.visibleLines) {
-        const y = line.index * lineHeight + lineHeight * 0.5;
+        const topY = line.index * lineHeight;
+        const y = topY + lineHeight * 0.5;
         ctx.save();
         ctx.globalAlpha = line.opacity;
         if (line.blurPx > 0.15) {
           ctx.filter = `blur(${(line.blurPx * scaleFactor).toFixed(2)}px)`;
         }
-        ctx.font = `500 ${Math.round(24 * scaleFactor)}px "JetBrains Mono", monospace`;
-        ctx.fillStyle = state.commentColor;
-        ctx.fillText(String(line.index + 1), 0, y);
 
-        let cursorX = 80 * scaleFactor;
+        if (line.isActive) {
+          drawRoundedRect(ctx, 0, topY, rowW, lineHeight, 12 * scaleFactor);
+          ctx.fillStyle = isPostDrop ? 'rgba(255,255,255,0.055)' : 'rgba(15,23,42,0.045)';
+          ctx.fill();
+          ctx.fillStyle = isPostDrop ? state.accentGlowColor : state.statusBarColor;
+          ctx.fillRect(0, topY + 6 * scaleFactor, 4 * scaleFactor, lineHeight - 12 * scaleFactor);
+        }
+
+        ctx.font = `500 ${Math.round(23 * scaleFactor)}px "JetBrains Mono", monospace`;
+        ctx.fillStyle = line.isActive ? state.cursorColor : state.commentColor;
+        ctx.textAlign = 'right';
+        ctx.fillText(String(line.index + 1), 54 * scaleFactor, y);
+        ctx.textAlign = 'left';
+
+        let cursorX = 76 * scaleFactor;
         ctx.font = `500 ${Math.round(fontSize)}px "JetBrains Mono", monospace`;
         for (const tok of line.tokens) {
           if (!tok.text) continue;
           ctx.fillStyle = tok.color;
           if (state.dark > 0.05) {
             ctx.shadowColor = tok.color;
-            ctx.shadowBlur = project.glowStrength * state.dark * scaleFactor;
+            ctx.shadowBlur = project.glowStrength * (line.isActive ? 1.25 : 0.85) * state.dark * scaleFactor;
           } else {
             ctx.shadowBlur = 0;
           }
@@ -342,9 +373,9 @@ export async function exportVideoToWebm(
         }
         if (line.isActive) {
           ctx.shadowBlur = 0;
-          ctx.fillStyle = state.cursorColor;
-          const ch = 50 * scaleFactor;
-          ctx.fillRect(cursorX + 2, y - ch / 2, Math.max(2, 4 * scaleFactor), ch);
+          ctx.fillStyle = isPostDrop ? state.accentGlowColor : state.cursorColor;
+          const ch = fontSize * 1.18;
+          ctx.fillRect(cursorX + 3, y - ch / 2, Math.max(2, 4 * scaleFactor), ch);
         }
         ctx.restore();
       }

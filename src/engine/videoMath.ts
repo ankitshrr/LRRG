@@ -714,16 +714,16 @@ export const Video = () => {
         <div
           style={{
             position: 'absolute',
-            left: ${useVsCodeFrame ? 70 : 90},
-            top: ${useVsCodeFrame ? 360 : 900},
-            width: ${useVsCodeFrame ? 940 : 1400},
+            left: ${useVsCodeFrame ? 70 : 84},
+            top: ${useVsCodeFrame ? 360 : 780},
+            width: ${useVsCodeFrame ? 940 : 940},
             height: ${useVsCodeFrame ? 1140 : 'auto'},
             borderRadius: ${useVsCodeFrame ? 28 : 0},
             overflow: ${useVsCodeFrame ? "'hidden'" : "'visible'"},
             backgroundColor: ${useVsCodeFrame ? `pick(['#1E1E1E', '${palette.editorDarkBg}'])` : "'transparent'"},
             border: ${useVsCodeFrame ? `\`2px solid \${pick(['#2D2D30', '#2B3154'])}\`` : "'none'"},
             boxShadow: ${useVsCodeFrame ? "'0 40px 100px rgba(0,0,0,0.45)'" : "'none'"},
-            transformOrigin: '${useVsCodeFrame ? '470px 570px' : '360px 42px'}',
+            transformOrigin: '${useVsCodeFrame ? '470px 570px' : '420px 60px'}',
             transform: [
               \`scale(\${camera('zoom')})\`,
               'rotateX(10deg)',
@@ -757,6 +757,30 @@ export const Video = () => {
               : ''
           }
           <div style={{position: 'relative', padding: ${useVsCodeFrame ? "'80px 48px'" : "'0'"}, transform: \`translateY(\${${useVsCodeFrame ? 'Math.min(0, (3.5 - scroll) * LINE_HEIGHT)' : '-scroll * LINE_HEIGHT'}}px)\`}}>
+            ${
+              !useVsCodeFrame
+                ? `<div
+              style={{
+                position: 'absolute',
+                top: -96,
+                left: 0,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 12,
+                padding: '10px 20px',
+                borderRadius: 999,
+                backgroundColor: dark > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.06)',
+                border: \`1px solid \${dark > 0.5 ? '${palette.accentGlow}44' : 'rgba(15,23,42,0.12)'}\`,
+                fontSize: 24,
+                color: dark > 0.5 ? pick(COLORS.plain) : pick(COLORS.comment),
+                whiteSpace: 'pre',
+              }}
+            >
+              <span style={{width: 10, height: 10, borderRadius: 99, background: dark > 0.5 ? '${palette.accentGlow}' : '${palette.statusLightBg}'}} />
+              <span>{FILE_NAME}</span>
+            </div>`
+                : ''
+            }
             {LINES.map((b, i) => {
               if (t < b.start) return null;
               const leading = b.code.length - b.code.trimStart().length;

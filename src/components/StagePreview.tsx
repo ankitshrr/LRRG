@@ -589,14 +589,14 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                   </div>
                 </div>
               ) : (
-                /* Floating 3D Minimal (Original Guide Template) */
+                /* Floating 3D Minimal (Enhanced clean floating plane — no VS Code window chrome) */
                 <div
                   style={{
                     position: 'absolute',
-                    left: 90,
-                    top: 900,
-                    width: 1400,
-                    transformOrigin: '360px 42px',
+                    left: 84,
+                    top: 780,
+                    width: 940,
+                    transformOrigin: '420px 60px',
                     transform: [
                       `scale(${frame.zoom})`,
                       'rotateX(10deg)',
@@ -610,16 +610,49 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                       transform: `translateY(${-frame.scrollOffset * project.lineHeight}px)`,
                     }}
                   >
+                    {/* Minimal Floating File Pill (top side, same minimal style, no VS Code chrome) */}
                     <div
                       style={{
                         position: 'absolute',
-                        top: -90,
-                        fontSize: 28,
-                        color: frame.commentColor,
+                        top: -96,
+                        left: 0,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 12,
+                        padding: '10px 20px',
+                        borderRadius: 999,
+                        backgroundColor: isPostDrop
+                          ? 'rgba(255, 255, 255, 0.06)'
+                          : 'rgba(15, 23, 42, 0.06)',
+                        border: `1px solid ${
+                          isPostDrop
+                            ? `${frame.accentGlowColor}44`
+                            : 'rgba(15, 23, 42, 0.12)'
+                        }`,
+                        boxShadow: isPostDrop
+                          ? `0 8px 28px ${frame.radialGlowColor}44`
+                          : '0 6px 20px rgba(15, 23, 42, 0.06)',
+                        fontSize: 24,
+                        letterSpacing: '0.02em',
+                        color: isPostDrop ? frame.cursorColor : frame.commentColor,
                         whiteSpace: 'pre',
                       }}
                     >
-                      {project.fileName}
+                      <span
+                        style={{
+                          width: 10,
+                          height: 10,
+                          borderRadius: 99,
+                          backgroundColor: isPostDrop
+                            ? frame.accentGlowColor
+                            : frame.statusBarColor,
+                          boxShadow: isPostDrop
+                            ? `0 0 12px ${frame.accentGlowColor}`
+                            : 'none',
+                          display: 'inline-block',
+                        }}
+                      />
+                      <span>{project.fileName}</span>
                     </div>
 
                     {frame.visibleLines.map((line) => (
@@ -629,6 +662,7 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                           position: 'absolute',
                           top: line.index * project.lineHeight,
                           left: 0,
+                          right: 0,
                           height: project.lineHeight,
                           display: 'flex',
                           alignItems: 'center',
@@ -639,15 +673,30 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                             line.blurPx > 0.1
                               ? `blur(${line.blurPx.toFixed(2)}px)`
                               : 'none',
+                          backgroundColor: line.isActive
+                            ? isPostDrop
+                              ? 'rgba(255, 255, 255, 0.055)'
+                              : 'rgba(15, 23, 42, 0.045)'
+                            : 'transparent',
+                          borderLeft: line.isActive
+                            ? `4px solid ${isPostDrop ? frame.accentGlowColor : frame.statusBarColor}`
+                            : '4px solid transparent',
+                          borderRadius: 12,
+                          paddingRight: 20,
                         }}
                       >
                         <span
                           style={{
-                            width: 80,
-                            fontSize: 24,
-                            color: frame.commentColor,
+                            width: 72,
+                            fontSize: 23,
+                            color: line.isActive
+                              ? frame.cursorColor
+                              : frame.commentColor,
+                            opacity: line.isActive ? 0.9 : 0.5,
                             display: 'inline-block',
                             flexShrink: 0,
+                            textAlign: 'right',
+                            paddingRight: 22,
                           }}
                         >
                           {line.index + 1}
@@ -659,7 +708,7 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                               color: tok.color,
                               textShadow:
                                 frame.dark > 0.01
-                                  ? `0 0 ${project.glowStrength * frame.dark}px ${tok.color}`
+                                  ? `0 0 ${(project.glowStrength * (line.isActive ? 1.25 : 0.85)) * frame.dark}px ${tok.color}`
                                   : 'none',
                             }}
                           >
@@ -670,10 +719,16 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                           <span
                             style={{
                               width: 4,
-                              height: 50,
-                              background: frame.cursorColor,
+                              height: Math.round(project.fontSize * 1.18),
+                              borderRadius: 2,
+                              background: isPostDrop
+                                ? frame.accentGlowColor
+                                : frame.cursorColor,
+                              boxShadow: isPostDrop
+                                ? `0 0 12px ${frame.accentGlowColor}`
+                                : 'none',
                               display: 'inline-block',
-                              marginLeft: 2,
+                              marginLeft: 3,
                             }}
                           />
                         )}
