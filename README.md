@@ -12,11 +12,7 @@ Web app for creating 3D-style animated Python lyric videos synced to vocals and 
    ```bash
    npm install --legacy-peer-deps
    ```
-2. Create a `.env` file and set your API key if using the lyric/audio conversion endpoints:
-   ```env
-   GEMINI_API_KEY=your_api_key_here
-   ```
-3. Start the development server:
+2. Start the development server:
    ```bash
    npm run dev
    ```

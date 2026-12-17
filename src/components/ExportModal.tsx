@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, Film, FolderArchive, X } from 'lucide-react';
 import { exportVideoToWebm } from '../engine/canvasExporter';
 import { generateRemotionFiles, type RemotionFileBundle, type VideoProject } from '../engine/videoMath';
@@ -8,6 +8,7 @@ interface ExportModalProps {
   open: boolean;
   project: VideoProject;
   audioBuffer: AudioBuffer | null;
+  clipOffset: number;
   onClose: () => void;
 }
 
@@ -15,6 +16,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   open,
   project,
   audioBuffer,
+  clipOffset,
   onClose,
 }) => {
   const [isRendering, setIsRendering] = useState(false);
@@ -22,6 +24,27 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  const handleCancelRender = useCallback(() => {
+    abortRef.current?.abort();
+    setIsRendering(false);
+  }, []);
+
+  const handleClose = useCallback(() => {
+    handleCancelRender();
+    onClose();
+  }, [handleCancelRender, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, handleClose]);
 
   if (!open) return null;
 
@@ -41,6 +64,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         audioBuffer,
         (info) => setProgress(info.progress),
         ctrl.signal,
+        clipOffset,
       );
       const url = URL.createObjectURL(blob);
       setDownloadUrl(url);
@@ -52,11 +76,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setIsRendering(false);
       abortRef.current = null;
     }
-  };
-
-  const handleCancelRender = () => {
-    abortRef.current?.abort();
-    setIsRendering(false);
   };
 
   const handleDownloadZip = () => {
@@ -81,64 +100,65 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="export-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
     >
-      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-6 shadow-xl">
-        <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-200">
-          <h2 id="export-modal-title" className="text-lg font-bold text-[#0B2A5B]">
+      <div className="bg-[#111622] border border-white/[0.1] rounded-xl w-full max-w-lg p-6 shadow-2xl text-slate-100">
+        <div className="flex items-center justify-between gap-4 pb-4 border-b border-white/[0.08]">
+          <h2 id="export-modal-title" className="text-base font-bold text-white">
             Export Video &amp; Remotion Project
           </h2>
           <button
             type="button"
             aria-label="Close export dialog"
-            onClick={() => {
-              handleCancelRender();
-              onClose();
-            }}
-            className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100 cursor-pointer"
+            title="Close (Esc)"
+            onClick={handleClose}
+            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 cursor-pointer"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="py-5 space-y-5">
+        <div className="py-5 space-y-4">
           {/* Option 1: Browser WebM Export */}
-          <div className="border border-slate-200 rounded-xl p-4">
+          <div className="bg-[#0B0E14] border border-white/[0.08] rounded-xl p-4">
             <div className="flex items-start gap-3">
-              <div className="p-2 bg-blue-50 text-[#0062E6] rounded-lg shrink-0">
+              <div className="p-2 bg-blue-500/15 text-blue-400 rounded-lg shrink-0">
                 <Film className="w-5 h-5" aria-hidden="true" />
               </div>
               <div className="flex-1 min-w-0">
-                <h3 className="text-sm font-semibold text-slate-900">
+                <h3 className="text-sm font-semibold text-white">
                   Direct Browser Render (720×1280 WebM)
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-slate-400 mt-1">
                   Captures your {project.duration}s 9:16 VS Code animation and audio track directly in-browser.
                 </p>
 
                 {isRendering && (
                   <div className="mt-3">
-                    <div className="flex items-center justify-between text-xs text-slate-600 tabular-nums mb-1">
+                    <div className="flex items-center justify-between text-xs text-slate-300 tabular-nums mb-1">
                       <span>Rendering video...</span>
                       <span>{Math.round(progress * 100)}%</span>
                     </div>
-                    <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                    <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
                       <div
                         style={{ width: `${Math.round(progress * 100)}%` }}
-                        className="h-full bg-[#0062E6] transition-all"
+                        className="h-full bg-blue-500 transition-all"
                       />
                     </div>
                   </div>
                 )}
 
-                {errorMsg && <p className="mt-2 text-xs text-red-700">{errorMsg}</p>}
+                {errorMsg && <p className="mt-2 text-xs text-rose-400">{errorMsg}</p>}
 
                 <div className="flex flex-wrap items-center gap-2 mt-3">
                   {!isRendering ? (
                     <button
                       type="button"
                       onClick={handleRenderVideo}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0062E6] hover:bg-[#0050BD] rounded-lg transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors cursor-pointer"
                     >
                       <Film className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Render 720×1280 .webm</span>
@@ -147,7 +167,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     <button
                       type="button"
                       onClick={handleCancelRender}
-                      className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                      className="px-3.5 py-2 text-xs font-semibold text-slate-200 bg-white/10 hover:bg-white/15 rounded-lg transition-colors cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -157,7 +177,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     <a
                       href={downloadUrl}
                       download={`${project.fileName.replace(/\.py$/, '')}.webm`}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-900 bg-emerald-100 hover:bg-emerald-200 rounded-lg transition-colors"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-200 bg-emerald-500/20 border border-emerald-500/40 hover:bg-emerald-500/30 rounded-lg transition-colors"
                     >
                       <Download className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Save .webm File</span>
@@ -169,23 +189,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </div>
 
           {/* Option 2: Remotion ZIP Bundle */}
-          <div className="border border-slate-200 rounded-xl p-4">
+          <div className="bg-[#0B0E14] border border-white/[0.08] rounded-xl p-4">
             <div className="flex items-start gap-3">
-              <div className="p-2 bg-slate-100 text-[#0B2A5B] rounded-lg shrink-0">
+              <div className="p-2 bg-white/[0.06] text-slate-200 rounded-lg shrink-0">
                 <FolderArchive className="w-5 h-5" aria-hidden="true" />
               </div>
               <div className="flex-1 min-w-0">
-                <h3 className="text-sm font-semibold text-slate-900">
+                <h3 className="text-sm font-semibold text-white">
                   Remotion Template Bundle (1080×1920 60fps MP4)
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-slate-400 mt-1">
                   Includes package.json, Root.tsx, Video.tsx, lyrics.ts, and scripts/words.py ready to render.
                 </p>
                 <div className="mt-3">
                   <button
                     type="button"
                     onClick={handleDownloadZip}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0B2A5B] bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-100 bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 rounded-lg transition-colors cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Download Remotion ZIP</span>

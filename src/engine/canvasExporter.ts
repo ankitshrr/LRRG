@@ -23,6 +23,7 @@ export async function exportVideoToWebm(
   audioBuffer: AudioBuffer | null,
   onProgress: (info: ExportProgress) => void,
   signal?: AbortSignal,
+  clipOffset = 0,
 ): Promise<Blob> {
   const width = 720;
   const height = 1280;
@@ -210,7 +211,7 @@ export async function exportVideoToWebm(
       ctx.fillText('main*  0 Errors', 24 * scaleFactor, winH - statusH / 2);
       ctx.textAlign = 'right';
       ctx.fillText(
-        `Ln ${state.activeLineIndex + 1}, Col ${state.activeCol}  Python 3.12`,
+        `Ln ${Math.max(0, state.activeLineIndex) + 1}, Col ${state.activeCol}  Python 3.12`,
         winW - 24 * scaleFactor,
         winH - statusH / 2,
       );
@@ -220,14 +221,14 @@ export async function exportVideoToWebm(
       const termH = isTerminal ? 210 * scaleFactor : 0;
       if (isTerminal) {
         const termY = winH - statusH - termH;
-        ctx.fillStyle = state.dark > 0.5 ? '#050814' : '#F8FAFC';
+        ctx.fillStyle = state.dark > 0.5 ? '#050814' : '#181818';
         ctx.fillRect(0, termY, winW, termH);
         ctx.fillStyle = state.borderColor;
         ctx.fillRect(0, termY, winW, 1.5);
         ctx.fillStyle = state.commentColor;
         ctx.font = `600 ${Math.round(18 * scaleFactor)}px "JetBrains Mono", monospace`;
         ctx.fillText('TERMINAL', 28 * scaleFactor, termY + 28 * scaleFactor);
-        ctx.fillStyle = state.dark > 0.5 ? '#34D399' : '#0284C7';
+        ctx.fillStyle = state.dark > 0.5 ? '#34D399' : '#4EC9B0';
         ctx.font = `500 ${Math.round(20 * scaleFactor)}px "JetBrains Mono", monospace`;
         ctx.fillText(
           t >= project.drop
@@ -248,11 +249,8 @@ export async function exportVideoToWebm(
 
       const lineHeight = project.lineHeight * scaleFactor;
       const fontSize = project.fontSize * scaleFactor;
-      const scrollY =
-        Math.max(
-          -lineHeight * 3,
-          (1.5 - state.scrollOffset) * lineHeight * 0.45,
-        ) + codeTop;
+      const anchorRow = isTerminal ? 2.5 : 3.5;
+      const scrollY = Math.min(0, (anchorRow - state.scrollOffset) * lineHeight) + codeTop;
       ctx.translate(72 * scaleFactor, scrollY);
 
       for (const line of state.visibleLines) {
@@ -365,9 +363,16 @@ export async function exportVideoToWebm(
     ctx.restore();
   };
 
+  if (audioCtx && audioCtx.state === 'suspended') {
+    await audioCtx.resume().catch(() => {});
+  }
+
   recorder.start(100);
-  if (audioSource) {
-    audioSource.start(0, 0, project.duration);
+  let audioStartCtxTime = 0;
+  if (audioSource && audioBuffer && audioCtx) {
+    const startOffset = Math.min(Math.max(0, clipOffset), Math.max(0, audioBuffer.duration - 0.1));
+    audioStartCtxTime = audioCtx.currentTime;
+    audioSource.start(0, startOffset, project.duration);
   }
 
   const startMs = performance.now();
@@ -377,7 +382,10 @@ export async function exportVideoToWebm(
         reject(new Error('Export cancelled.'));
         return;
       }
-      const elapsedSec = (performance.now() - startMs) / 1000;
+      const elapsedSec =
+        audioSource && audioCtx && audioCtx.state === 'running'
+          ? Math.max(0, audioCtx.currentTime - audioStartCtxTime)
+          : (performance.now() - startMs) / 1000;
       const t = Math.min(project.duration, elapsedSec);
       drawFrameAt(t);
       onProgress({

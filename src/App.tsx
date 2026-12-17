@@ -1,621 +1,951 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { TopBar, type MainSection } from './components/TopBar';
 import { StagePreview } from './components/StagePreview';
-import { AudioStepPanel } from './components/AudioStepPanel';
-import { CodeTimingPanel } from './components/CodeTimingPanel';
-import { CameraLookPanel } from './components/CameraLookPanel';
+import { InspectorPanel } from './components/InspectorPanel';
+import { TimelineDock } from './components/TimelineDock';
+import { LyricsConverterView } from './components/LyricsConverterView';
 import { ReferenceViews } from './components/ReferenceViews';
 import { ExportModal } from './components/ExportModal';
-import { SONG_PRESETS, STAGE_TEMPLATES, type SongPreset } from './data/presets';
-import { createDemoTrack, extractPeaksFromSamples } from './engine/demoAudio';
 import {
-  computeFrameState,
-  detectBassDropFromSamples,
+  DEFAULT_CAMERA_FOR_TEMPLATE,
+  SONG_PRESETS,
+  VIRAL_CAMERA_PRESETS,
+  type SongPreset,
+} from './data/presets';
+import {
+  analyzeAudioBuffer,
+  encodeAudioClipToWavBase64,
+  findBestVocalClipStart,
+  synthesizeDemoAudio,
+  type AudioAnalysis,
+} from './engine/audioEngine';
+import { alignLinesToVocalEnergy } from './engine/lyricSync';
+import {
+  scaleCameraPreset,
   type CodeLine,
-  type StageTemplateId,
   type VideoProject,
 } from './engine/videoMath';
 
-type StudioTab = 'audio' | 'code' | 'camera';
+const STORAGE_KEY = 'codebeat_studio_project_v2';
 
-const STUDIO_TABS: Array<{ id: StudioTab; label: string }> = [
-  { id: 'audio', label: '1. Song & Drop' },
-  { id: 'code', label: '2. Code & Timing' },
-  { id: 'camera', label: '3. Scene & Camera' },
-];
-
-const NAV_LABELS: Record<MainSection, string> = {
-  studio: 'Studio',
-  prompts: 'Prompts',
-  template: 'Template',
-  workflow: 'Workflow',
-};
-
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || '');
-      const comma = result.indexOf(',');
-      resolve(comma >= 0 ? result.slice(comma + 1) : result);
-    };
-    reader.onerror = () => reject(new Error('Failed to read audio file.'));
-    reader.readAsDataURL(file);
-  });
-}
-
-export default function App() {
-  const initialPreset = SONG_PRESETS[0];
-
-  const [activeSection, setActiveSection] = useState<MainSection>('studio');
-  const [studioTab, setStudioTab] = useState<StudioTab>('audio');
-  const [exportOpen, setExportOpen] = useState(false);
-
-  const [project, setProject] = useState<VideoProject>({
-    fileName: initialPreset.fileName,
-    duration: initialPreset.duration,
-    drop: initialPreset.drop,
+function presetToProject(preset: SongPreset): VideoProject {
+  return {
+    fileName: preset.fileName,
+    duration: preset.duration,
+    drop: preset.drop,
     fontSize: 36,
     lineHeight: 78,
     glowStrength: 22,
-    mood: initialPreset.mood,
-    stageTemplate: initialPreset.stageTemplate,
-    backdropStyle: initialPreset.backdropStyle,
-    lines: initialPreset.lines.map((l) => ({ ...l })),
-    camera: initialPreset.camera.map((k) => ({ ...k })),
-  });
-  const [rawLyrics, setRawLyrics] = useState(initialPreset.rawLyrics);
+    mood: preset.mood,
+    stageTemplate: preset.stageTemplate,
+    backdropStyle: preset.backdropStyle,
+    lines: preset.lines.map((l) => ({ ...l })),
+    camera: preset.camera.map((k) => ({ ...k })),
+  };
+}
 
-  // Audio playback & waveform state
-  const [audioName, setAudioName] = useState('demo_synth_16s.wav');
-  const [isUploadedAudio, setIsUploadedAudio] = useState(false);
-  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
-  const [audioUrl, setAudioUrl] = useState<string>('');
-  const [peaks, setPeaks] = useState<number[]>(() => new Array(100).fill(0.2));
-  const [audioBuffer, setAudioBuffer] = useState<AudioBuffer | null>(null);
-  const samplesRef = useRef<Float32Array>(new Float32Array(0));
-  const sampleRateRef = useRef<number>(22050);
+function loadSavedProject(): VideoProject {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as VideoProject;
+      if (parsed && Array.isArray(parsed.lines) && Array.isArray(parsed.camera)) {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore storage parse failures
+  }
+  return presetToProject(SONG_PRESETS[0]);
+}
 
-  const audioElRef = useRef<HTMLAudioElement | null>(null);
+export default function App() {
+  const [project, setProject] = useState<VideoProject>(loadSavedProject);
+  const [workspace, setWorkspace] = useState<MainSection>('editor');
+
+  // Playback & audio state
+  const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(2.6);
-  const rafRef = useRef<number | null>(null);
-  const playStartClockRef = useRef<number>(0);
-  const playStartTimeRef = useRef<number>(0);
+  const [isMuted, setIsMuted] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [audioBuffer, setAudioBuffer] = useState<AudioBuffer | null>(null);
+  const [audioName, setAudioName] = useState('demo_synth_16s.wav');
+  const [clipOffset, setClipOffset] = useState(0);
+  const [analysis, setAnalysis] = useState<AudioAnalysis | null>(null);
 
-  // Tap-to-sync state
-  const [isTapSyncing, setIsTapSyncing] = useState(false);
+  // Tap-to-sync & auto-sync state
+  const [tapSyncActive, setTapSyncActive] = useState(false);
   const [tapSyncIndex, setTapSyncIndex] = useState(0);
-
-  // AI request states
-  const [isConvertingAi, setIsConvertingAi] = useState(false);
-  const [isTranscribing, setIsTranscribing] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
-
-  const loadDemoAudio = useCallback(
-    (durationOverride?: number, dropOverride?: number) => {
-      const dur = durationOverride ?? project.duration;
-      const drp = dropOverride ?? project.drop;
-      const generated = createDemoTrack(dur, drp);
-      samplesRef.current = generated.samples;
-      sampleRateRef.current = generated.sampleRate;
-      setPeaks(extractPeaksFromSamples(generated.samples, 110));
-      setAudioUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return generated.blobUrl;
-      });
-      setAudioName(`demo_synth_${dur}s.wav`);
-      setIsUploadedAudio(false);
-      setUploadedFile(null);
-
-      fetch(generated.blobUrl)
-        .then((r) => r.arrayBuffer())
-        .then((ab) => {
-          const ctx = new AudioContext();
-          return ctx.decodeAudioData(ab).finally(() => ctx.close());
-        })
-        .then((buf) => setAudioBuffer(buf))
-        .catch(() => setAudioBuffer(null));
-    },
-    [project.duration, project.drop],
+  const [isAutoSyncing, setIsAutoSyncing] = useState(false);
+  const [hasUploadedAudio, setHasUploadedAudio] = useState(false);
+  const [apiOutdated, setApiOutdated] = useState(false);
+  const activeCameraPresetIdRef = useRef<string | null>(
+    DEFAULT_CAMERA_FOR_TEMPLATE[project.stageTemplate],
   );
 
-  useEffect(() => {
-    loadDemoAudio(initialPreset.duration, initialPreset.drop);
-    return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  // Render modal & status toast
+  const [exportOpen, setExportOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Audio & sync refs
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioBufferRef = useRef<AudioBuffer | null>(null);
+  audioBufferRef.current = audioBuffer;
+  const sourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const gainRef = useRef<GainNode | null>(null);
+  const playStartCtxTimeRef = useRef(0);
+  const playStartWallTimeRef = useRef(0);
+  const playStartOffsetRef = useRef(0);
+  const rafRef = useRef<number | null>(null);
+  const currentTimeRef = useRef(0);
+  const clipOffsetRef = useRef(0);
+  clipOffsetRef.current = clipOffset;
+  const isMutedRef = useRef(false);
+  isMutedRef.current = isMuted;
+  const playbackRateRef = useRef(1);
+  playbackRateRef.current = playbackRate;
+  const tapSyncIndexRef = useRef(0);
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const syncAbortRef = useRef<AbortController | null>(null);
+  const lastSyncedWindowRef = useRef<{
+    buffer: AudioBuffer | null;
+    offset: number;
+    duration: number;
+  }>({ buffer: null, offset: 0, duration: 0 });
+
+  const ensureAudioContext = useCallback((): AudioContext => {
+    const existing = audioCtxRef.current;
+    if (existing && existing.state !== 'closed') {
+      return existing;
+    }
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const nextCtx = new AudioCtx();
+    audioCtxRef.current = nextCtx;
+    gainRef.current = null;
+    return nextCtx;
   }, []);
 
-  useEffect(() => {
-    const el = audioElRef.current;
-    if (!el || !audioUrl) return;
-    el.src = audioUrl;
-    el.load();
-  }, [audioUrl]);
+  const showNotice = useCallback((msg: string) => {
+    setNotice(msg);
+    window.setTimeout(() => {
+      setNotice((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
 
+  // Persist project edits locally
   useEffect(() => {
-    if (!isPlaying) {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
+    } catch {
+      // ignore quota errors
+    }
+  }, [project]);
+
+  // Initialize demo synthesized audio on mount so waveform & drop detection work immediately
+  useEffect(() => {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new AudioCtx();
+    audioCtxRef.current = ctx;
+
+    const demoBuffer = synthesizeDemoAudio(ctx, 16);
+    audioBufferRef.current = demoBuffer;
+    setAudioBuffer(demoBuffer);
+    setAnalysis(analyzeAudioBuffer(demoBuffer, 160, 0, 16));
+
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      if (sourceRef.current) {
+        try {
+          sourceRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      gainRef.current = null;
+      ctx.close().catch(() => {});
+    };
+  }, []);
+
+  // Keep waveform, bass curve, and vocal curve synchronized with the active clip window
+  useEffect(() => {
+    if (!audioBuffer) return;
+    setAnalysis(analyzeAudioBuffer(audioBuffer, 160, clipOffset, project.duration));
+  }, [audioBuffer, clipOffset, project.duration]);
+
+  const detectLyricsForWindow = useCallback(
+    async (
+      buf: AudioBuffer,
+      offset: number,
+      duration: number,
+      drop: number,
+      label: string,
+    ) => {
+      syncAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      syncAbortRef.current = ctrl;
+
+      lastSyncedWindowRef.current = { buffer: buf, offset, duration };
+      setIsAutoSyncing(true);
+      try {
+        const wavBase64 = encodeAudioClipToWavBase64(buf, offset, duration);
+        const res = await fetch('/api/sync-lyrics', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            audioBase64: wavBase64,
+            duration,
+            drop,
+          }),
+        });
+        if (ctrl.signal.aborted) return;
+
+        const isJson = res.headers.get('content-type')?.includes('application/json');
+        const data = isJson ? await res.json().catch(() => ({})) : {};
+        if (res.ok && isJson && Array.isArray(data.lines) && data.lines.length > 0) {
+          setProject((prev) => ({
+            ...prev,
+            fileName: data.fileName ?? prev.fileName,
+            lines: data.lines,
+          }));
+          showNotice(`Detected & synced ${data.lines.length} lines for ${label}`);
+          return;
+        }
+        showNotice(
+          res.status === 404 || !isJson
+            ? `Restart "npm run dev" to enable audio lyric detection`
+            : data?.error || `No vocals detected in this clip (${offset.toFixed(1)}s–${(offset + duration).toFixed(1)}s)`,
+        );
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        showNotice(`Could not detect lyrics for ${label}`);
+      } finally {
+        if (syncAbortRef.current === ctrl) {
+          setIsAutoSyncing(false);
+        }
+      }
+    },
+    [showNotice],
+  );
+
+  // Re-detect & sync lyrics whenever duration or clipOffset changes on uploaded audio
+  useEffect(() => {
+    if (!hasUploadedAudio || !audioBuffer) return;
+    const last = lastSyncedWindowRef.current;
+    if (
+      last.buffer === audioBuffer &&
+      Math.abs(last.offset - clipOffset) < 0.05 &&
+      Math.abs(last.duration - project.duration) < 0.05
+    ) {
       return;
     }
 
-    const el = audioElRef.current;
-    if (el) {
-      el.currentTime = currentTime;
-      el.play().catch(() => {});
+    const timer = window.setTimeout(() => {
+      const drop = Math.min(projectRef.current.duration, Math.max(0, projectRef.current.drop));
+      void detectLyricsForWindow(
+        audioBuffer,
+        clipOffset,
+        project.duration,
+        drop,
+        `${clipOffset.toFixed(1)}s–${(clipOffset + project.duration).toFixed(1)}s`,
+      );
+    }, 700);
+
+    return () => window.clearTimeout(timer);
+  }, [audioBuffer, clipOffset, detectLyricsForWindow, hasUploadedAudio, project.duration]);
+
+  // Verify backend sync API is active (detects un-restarted server.ts)
+  useEffect(() => {
+    fetch('/api/health')
+      .then((res) => {
+        const isJson = res.headers.get('content-type')?.includes('application/json');
+        if (!res.ok || !isJson) setApiOutdated(true);
+      })
+      .catch(() => setApiOutdated(true));
+  }, []);
+
+  const stopAudioSource = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
     }
-    playStartClockRef.current = performance.now();
-    playStartTimeRef.current = currentTime;
+    if (sourceRef.current) {
+      try {
+        sourceRef.current.onended = null;
+        sourceRef.current.stop();
+        sourceRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      sourceRef.current = null;
+    }
+  }, []);
 
-    const tick = () => {
-      const elapsed = (performance.now() - playStartClockRef.current) / 1000;
-      const audioTime =
-        el && !el.paused && Number.isFinite(el.currentTime)
-          ? el.currentTime
-          : playStartTimeRef.current + elapsed;
+  const startPlaybackAt = useCallback(
+    async (startSec: number, rate = playbackRateRef.current, overrideClipOffset?: number) => {
+      const buf = audioBufferRef.current;
+      if (!buf) return;
 
-      if (audioTime >= project.duration) {
-        setCurrentTime(project.duration);
-        setIsPlaying(false);
-        if (el) el.pause();
-        return;
+      const ctx = ensureAudioContext();
+      stopAudioSource();
+
+      if (ctx.state === 'suspended') {
+        await Promise.race([
+          ctx.resume().catch(() => {}),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 150)),
+        ]);
       }
 
-      setCurrentTime(audioTime);
+      const activeDuration = projectRef.current.duration;
+      const activeClipOffset = overrideClipOffset ?? clipOffsetRef.current;
+      const clampedStart = Math.max(0, Math.min(activeDuration - 0.05, startSec));
+
+      try {
+        if (!gainRef.current || gainRef.current.context !== ctx) {
+          const g = ctx.createGain();
+          g.connect(ctx.destination);
+          gainRef.current = g;
+        }
+        gainRef.current.gain.value = isMutedRef.current ? 0 : 0.9;
+
+        const source = ctx.createBufferSource();
+        source.buffer = buf;
+        source.playbackRate.value = rate;
+        source.connect(gainRef.current);
+
+        const maxAudioOffset = Math.max(0, buf.duration - 0.05);
+        const audioOffset = Math.min(maxAudioOffset, Math.max(0, activeClipOffset + clampedStart));
+        const remaining = Math.max(0.05, activeDuration - clampedStart);
+
+        source.start(0, audioOffset, remaining / rate);
+        sourceRef.current = source;
+      } catch (err) {
+        showNotice(
+          err instanceof Error ? `Audio playback error: ${err.message}` : 'Audio playback error.',
+        );
+      }
+
+      playStartCtxTimeRef.current = ctx.currentTime;
+      playStartWallTimeRef.current = performance.now();
+      playStartOffsetRef.current = clampedStart;
+      currentTimeRef.current = clampedStart;
+      setCurrentTime(clampedStart);
+      setIsPlaying(true);
+
+      const tick = () => {
+        const wallElapsed = ((performance.now() - playStartWallTimeRef.current) / 1000) * rate;
+        const ctxElapsed = (ctx.currentTime - playStartCtxTimeRef.current) * rate;
+        const elapsed =
+          ctx.state === 'running' && ctxElapsed > 0.01
+            ? ctxElapsed
+            : wallElapsed > 0.12
+              ? wallElapsed
+              : Math.max(0, ctxElapsed);
+        const nextT = playStartOffsetRef.current + elapsed;
+        if (nextT >= projectRef.current.duration) {
+          stopAudioSource();
+          currentTimeRef.current = 0;
+          setCurrentTime(0);
+          setIsPlaying(false);
+          return;
+        }
+        currentTimeRef.current = nextT;
+        setCurrentTime(nextT);
+        rafRef.current = requestAnimationFrame(tick);
+      };
       rafRef.current = requestAnimationFrame(tick);
-    };
-
-    rafRef.current = requestAnimationFrame(tick);
-    return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-      if (el) el.pause();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying, project.duration]);
-
-  const handleSeek = useCallback(
-    (time: number) => {
-      const clamped = Math.min(project.duration, Math.max(0, time));
-      setCurrentTime(clamped);
-      playStartTimeRef.current = clamped;
-      playStartClockRef.current = performance.now();
-      if (audioElRef.current) {
-        audioElRef.current.currentTime = clamped;
-      }
     },
-    [project.duration],
+    [ensureAudioContext, showNotice, stopAudioSource],
   );
 
-  const handleTogglePlay = useCallback(() => {
-    if (currentTime >= project.duration - 0.05) {
-      setCurrentTime(0);
-      if (audioElRef.current) audioElRef.current.currentTime = 0;
+  const pausePlayback = useCallback(() => {
+    stopAudioSource();
+    setIsPlaying(false);
+  }, [stopAudioSource]);
+
+  const togglePlay = useCallback(() => {
+    if (isPlaying) {
+      pausePlayback();
+    } else {
+      const startAt = currentTimeRef.current >= project.duration - 0.1 ? 0 : currentTimeRef.current;
+      startPlaybackAt(startAt);
     }
-    setIsPlaying((p) => !p);
-  }, [currentTime, project.duration]);
+  }, [isPlaying, pausePlayback, project.duration, startPlaybackAt]);
+
+  const handleSeek = useCallback(
+    (t: number) => {
+      const clamped = Math.max(0, Math.min(project.duration, t));
+      currentTimeRef.current = clamped;
+      setCurrentTime(clamped);
+      if (isPlaying) {
+        startPlaybackAt(clamped);
+      }
+    },
+    [isPlaying, project.duration, startPlaybackAt],
+  );
 
   const handleRestart = useCallback(() => {
-    setIsPlaying(false);
-    handleSeek(0);
-  }, [handleSeek]);
+    currentTimeRef.current = 0;
+    setCurrentTime(0);
+    if (isPlaying) {
+      startPlaybackAt(0);
+    }
+  }, [isPlaying, startPlaybackAt]);
 
-  const handleStampTapSync = useCallback(() => {
-    setProject((prev) => {
-      if (tapSyncIndex >= prev.lines.length) return prev;
-      const t = Number(currentTime.toFixed(2));
-      const updated = prev.lines.map((line, i) => {
-        if (i === tapSyncIndex) {
-          return { ...line, start: t, end: Math.max(t + 1.2, line.end) };
-        }
-        if (i === tapSyncIndex - 1 && t > line.start + 0.2) {
-          return { ...line, end: Number(Math.max(line.start + 0.3, t - 0.1).toFixed(2)) };
-        }
-        return line;
-      });
-      return { ...prev, lines: updated };
-    });
-
-    setTapSyncIndex((idx) => {
-      const next = idx + 1;
-      if (next >= project.lines.length) {
-        setIsTapSyncing(false);
-        return 0;
+  const handleToggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      if (gainRef.current && audioCtxRef.current) {
+        gainRef.current.gain.setValueAtTime(next ? 0 : 0.9, audioCtxRef.current.currentTime);
       }
       return next;
     });
-  }, [currentTime, tapSyncIndex, project.lines.length]);
+  }, []);
 
+  const handleChangeSpeed = useCallback(
+    (rate: number) => {
+      setPlaybackRate(rate);
+      if (isPlaying) {
+        startPlaybackAt(currentTimeRef.current, rate);
+      }
+    },
+    [isPlaying, startPlaybackAt],
+  );
+
+  const handleUploadAudio = useCallback(
+    async (file: File) => {
+      const ctx = ensureAudioContext();
+      try {
+        pausePlayback();
+        const arrayBuf = await file.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(arrayBuf);
+        const curDur = projectRef.current.duration;
+        const nextDuration =
+          decoded.duration <= 60
+            ? Math.max(4, Number(decoded.duration.toFixed(1)))
+            : Math.max(30, Math.min(60, curDur <= 16 ? 30 : curDur));
+        const initialOffset =
+          decoded.duration > nextDuration + 2
+            ? findBestVocalClipStart(decoded, nextDuration)
+            : 0;
+        const result = analyzeAudioBuffer(decoded, 160, initialOffset, nextDuration);
+        audioBufferRef.current = decoded;
+        clipOffsetRef.current = initialOffset;
+        lastSyncedWindowRef.current = {
+          buffer: decoded,
+          offset: initialOffset,
+          duration: nextDuration,
+        };
+        setHasUploadedAudio(true);
+        setAudioBuffer(decoded);
+        setAudioName(file.name);
+        setClipOffset(initialOffset);
+        setAnalysis(result);
+
+        const detectedDrop = Number(
+          Math.min(nextDuration, Math.max(0, result.detectedDrop)).toFixed(1),
+        );
+        setProject((prev) => {
+          const scale = prev.duration > 0 ? nextDuration / prev.duration : 1;
+          const scaledLines =
+            Math.abs(scale - 1) > 0.02
+              ? prev.lines.map((l) => {
+                  const start = Number(
+                    Math.max(0, Math.min(nextDuration - 0.25, l.start * scale)).toFixed(2),
+                  );
+                  const end = Number(
+                    Math.max(
+                      l.code.trim() ? start + 0.25 : start,
+                      Math.min(nextDuration, l.end * scale),
+                    ).toFixed(2),
+                  );
+                  return { ...l, start, end };
+                })
+              : prev.lines;
+          const camPresetId =
+            activeCameraPresetIdRef.current ??
+            DEFAULT_CAMERA_FOR_TEMPLATE[prev.stageTemplate];
+          const camPreset = VIRAL_CAMERA_PRESETS.find((p) => p.id === camPresetId);
+          const scaledCamera = camPreset
+            ? scaleCameraPreset(camPreset.points, nextDuration, detectedDrop)
+            : Math.abs(scale - 1) > 0.02
+              ? prev.camera.map((k) => ({
+                  ...k,
+                  t: Number(Math.max(0, Math.min(nextDuration, k.t * scale)).toFixed(2)),
+                }))
+              : prev.camera;
+
+          return {
+            ...prev,
+            duration: nextDuration,
+            drop: detectedDrop,
+            lines: scaledLines,
+            camera: scaledCamera,
+          };
+        });
+        currentTimeRef.current = 0;
+        setCurrentTime(0);
+
+        // Always detect lyrics directly from newly uploaded audio and sync to playback
+        showNotice(`Loaded ${file.name} · Detecting & syncing lyrics from audio...`);
+        window.setTimeout(() => {
+          void detectLyricsForWindow(decoded, initialOffset, nextDuration, detectedDrop, file.name);
+        }, 50);
+      } catch {
+        showNotice('Could not decode audio file. Try MP3, WAV, or M4A.');
+      }
+    },
+    [detectLyricsForWindow, ensureAudioContext, pausePlayback, showNotice],
+  );
+
+  const handleDetectDrop = useCallback(() => {
+    if (!audioBuffer) return;
+    const result = analyzeAudioBuffer(audioBuffer, 160, clipOffset, project.duration);
+    setAnalysis(result);
+    const relativeDrop = Number(
+      Math.max(0, Math.min(project.duration, result.detectedDrop)).toFixed(1),
+    );
+    setProject((prev) => ({ ...prev, drop: relativeDrop }));
+    showNotice(`Bass drop detected at ${relativeDrop.toFixed(1)}s (<150 Hz energy jump)`);
+  }, [audioBuffer, clipOffset, project.duration, showNotice]);
+
+  const findNextNonBlankIndex = (lines: CodeLine[], fromIdx: number) => {
+    for (let i = Math.max(0, fromIdx); i < lines.length; i++) {
+      if (lines[i].code.trim().length > 0) return i;
+    }
+    return -1;
+  };
+
+  const handleToggleTapSync = useCallback(() => {
+    if (tapSyncActive) {
+      setTapSyncActive(false);
+      tapSyncIndexRef.current = 0;
+      setTapSyncIndex(0);
+      return;
+    }
+    const firstIdx = findNextNonBlankIndex(projectRef.current.lines, 0);
+    if (firstIdx === -1) {
+      showNotice('Add at least one non-empty lyric line before Tap Sync.');
+      return;
+    }
+    tapSyncIndexRef.current = firstIdx;
+    setTapSyncIndex(firstIdx);
+    setTapSyncActive(true);
+    currentTimeRef.current = 0;
+    setCurrentTime(0);
+    startPlaybackAt(0);
+  }, [showNotice, startPlaybackAt, tapSyncActive]);
+
+  const handleStartTapSyncAt = useCallback(
+    (lineIndex: number) => {
+      const lines = projectRef.current.lines;
+      const targetIdx = findNextNonBlankIndex(lines, lineIndex);
+      if (targetIdx === -1) return;
+      tapSyncIndexRef.current = targetIdx;
+      setTapSyncIndex(targetIdx);
+      setTapSyncActive(true);
+      const seekTo = Math.max(0, Number((lines[targetIdx].start - 0.8).toFixed(2)));
+      currentTimeRef.current = seekTo;
+      setCurrentTime(seekTo);
+      startPlaybackAt(seekTo);
+    },
+    [startPlaybackAt],
+  );
+
+  const handleRecordTap = useCallback(() => {
+    const t = Number(currentTimeRef.current.toFixed(2));
+    const curProject = projectRef.current;
+    const idx = tapSyncIndexRef.current;
+    if (idx < 0 || idx >= curProject.lines.length) return;
+
+    let prevNonBlankIdx = -1;
+    for (let i = idx - 1; i >= 0; i--) {
+      if (curProject.lines[i].code.trim().length > 0) {
+        prevNonBlankIdx = i;
+        break;
+      }
+    }
+
+    const updated = curProject.lines.map((line, i) => {
+      if (i === idx) {
+        const visibleLen = line.code.trim().length;
+        const estTyping = Math.min(2.2, Math.max(0.55, visibleLen * 0.065));
+        const nextEnd = Math.min(curProject.duration, Number((t + estTyping).toFixed(2)));
+        return {
+          ...line,
+          start: t,
+          end: Math.max(Number((t + 0.25).toFixed(2)), nextEnd),
+        };
+      }
+      if (i === prevNonBlankIdx) {
+        if (t > line.start + 0.25) {
+          const prevVisibleLen = line.code.trim().length;
+          const naturalMax = line.start + Math.max(1.4, prevVisibleLen * 0.075);
+          const nextEnd =
+            t - line.start <= 3.0
+              ? Number((t - 0.08).toFixed(2))
+              : Number(Math.min(t - 0.08, naturalMax).toFixed(2));
+          return {
+            ...line,
+            end: Math.max(Number((line.start + 0.2).toFixed(2)), nextEnd),
+          };
+        }
+        return line;
+      }
+      if (i > prevNonBlankIdx && i < idx && !line.code.trim()) {
+        const gapT = Number(Math.max(0, t - 0.05).toFixed(2));
+        return { ...line, start: gapT, end: gapT };
+      }
+      return line;
+    });
+
+    setProject((prev) => ({ ...prev, lines: updated }));
+
+    const nextIdx = findNextNonBlankIndex(updated, idx + 1);
+    if (nextIdx === -1) {
+      setTapSyncActive(false);
+      tapSyncIndexRef.current = 0;
+      setTapSyncIndex(0);
+      showNotice('All lines synced! Review timing in the list.');
+    } else {
+      tapSyncIndexRef.current = nextIdx;
+      setTapSyncIndex(nextIdx);
+    }
+  }, [showNotice]);
+
+  const handleAutoSyncLyrics = useCallback(
+    async (options?: {
+      targetLines?: CodeLine[];
+      fileName?: string;
+      transcribeOnly?: boolean;
+    }): Promise<boolean> => {
+      if (!audioBuffer) {
+        showNotice('Upload or load an audio track first to sync lyrics.');
+        return false;
+      }
+      setIsAutoSyncing(true);
+      const cur = projectRef.current;
+      lastSyncedWindowRef.current = {
+        buffer: audioBuffer,
+        offset: clipOffset,
+        duration: cur.duration,
+      };
+      const linesToSync = options?.transcribeOnly
+        ? undefined
+        : options?.targetLines ?? cur.lines;
+
+      try {
+        const wavBase64 = encodeAudioClipToWavBase64(audioBuffer, clipOffset, cur.duration);
+        const res = await fetch('/api/sync-lyrics', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            audioBase64: wavBase64,
+            duration: cur.duration,
+            drop: cur.drop,
+            lines: linesToSync,
+          }),
+        });
+
+        const isJson = res.headers.get('content-type')?.includes('application/json');
+        const data = isJson
+          ? ((await res.json().catch(() => ({}))) as {
+              lines?: CodeLine[];
+              fileName?: string;
+              error?: string;
+            })
+          : {};
+
+        if (res.ok && isJson && Array.isArray(data.lines) && data.lines.length > 0) {
+          setProject((prev) => ({
+            ...prev,
+            fileName: options?.fileName ?? data.fileName ?? prev.fileName,
+            lines: data.lines!,
+          }));
+          showNotice(
+            options?.transcribeOnly
+              ? `Transcribed & synced ${data.lines.length} lines from audio`
+              : `Auto-synced ${data.lines.length} lines to vocal timestamps`,
+          );
+          return true;
+        }
+
+        const apiMissing = res.status === 404 || !isJson;
+        if (linesToSync && linesToSync.length > 0) {
+          const localAnalysis =
+            analysis ?? analyzeAudioBuffer(audioBuffer, 160, clipOffset, cur.duration);
+          const fallbackLines = alignLinesToVocalEnergy(
+            linesToSync,
+            localAnalysis.vocalCurve,
+            cur.duration,
+          );
+          setProject((prev) => ({
+            ...prev,
+            fileName: options?.fileName ?? prev.fileName,
+            lines: fallbackLines,
+          }));
+          showNotice(
+            apiMissing
+              ? 'Restart "npm run dev" to enable Groq Whisper — aligned locally for now'
+              : data?.error
+                ? `AI sync unavailable — aligned ${fallbackLines.length} lines to vocal energy`
+                : `Aligned ${fallbackLines.length} lines to vocal energy`,
+          );
+          return true;
+        }
+
+        showNotice(
+          apiMissing
+            ? 'Backend /api/sync-lyrics not loaded — restart "npm run dev" in your terminal'
+            : data?.error || 'Could not sync lyrics automatically.',
+        );
+        return false;
+      } catch {
+        if (linesToSync && linesToSync.length > 0) {
+          const localAnalysis =
+            analysis ?? analyzeAudioBuffer(audioBuffer, 160, clipOffset, cur.duration);
+          const fallbackLines = alignLinesToVocalEnergy(
+            linesToSync,
+            localAnalysis.vocalCurve,
+            cur.duration,
+          );
+          setProject((prev) => ({
+            ...prev,
+            fileName: options?.fileName ?? prev.fileName,
+            lines: fallbackLines,
+          }));
+          showNotice(`Aligned ${fallbackLines.length} lines to vocal energy`);
+          return true;
+        }
+        showNotice('Auto-sync failed. Try Tap Sync for manual timing.');
+        return false;
+      } finally {
+        setIsAutoSyncing(false);
+      }
+    },
+    [analysis, audioBuffer, clipOffset, showNotice],
+  );
+
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
       if (e.code === 'Space') {
         e.preventDefault();
-        if (isTapSyncing && isPlaying) {
-          handleStampTapSync();
-        } else {
-          handleTogglePlay();
-        }
+        togglePlay();
+      } else if (e.key.toLowerCase() === 't' && tapSyncActive) {
+        e.preventDefault();
+        handleRecordTap();
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        handleSeek(currentTimeRef.current - 0.5);
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        handleSeek(currentTimeRef.current + 0.5);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleTogglePlay, handleStampTapSync, isTapSyncing, isPlaying]);
+  }, [handleRecordTap, handleSeek, tapSyncActive, togglePlay]);
 
-  const handleSelectPreset = (preset: SongPreset) => {
-    setIsPlaying(false);
-    setCurrentTime(2.6);
-    setRawLyrics(preset.rawLyrics);
-    setProject((prev) => ({
-      ...prev,
-      fileName: preset.fileName,
-      duration: preset.duration,
-      drop: preset.drop,
-      mood: preset.mood,
-      stageTemplate: preset.stageTemplate,
-      backdropStyle: preset.backdropStyle,
-      lines: preset.lines.map((l) => ({ ...l })),
-      camera: preset.camera.map((k) => ({ ...k })),
-    }));
-    loadDemoAudio(preset.duration, preset.drop);
-  };
+  const handleUpdateProject = useCallback((patch: Partial<VideoProject>) => {
+    if (typeof patch.duration === 'number' && audioBufferRef.current) {
+      const buf = audioBufferRef.current;
+      const maxOffset = Math.max(0, Number((buf.duration - patch.duration).toFixed(1)));
+      if (clipOffsetRef.current > maxOffset) {
+        clipOffsetRef.current = maxOffset;
+        setClipOffset(maxOffset);
+      }
+    }
+    setProject((prev) => {
+      const nextDur = patch.duration ?? prev.duration;
+      const nextDrop =
+        patch.drop !== undefined
+          ? Math.max(0, Math.min(nextDur, patch.drop))
+          : prev.drop > nextDur
+            ? nextDur
+            : prev.drop;
 
-  const handleUploadAudio = async (file: File) => {
-    setAiError(null);
-    setIsPlaying(false);
-    setCurrentTime(0);
-    const arrayBuffer = await file.arrayBuffer();
-    const ctx = new AudioContext();
-    try {
-      const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
-      const mono = decoded.getChannelData(0);
-      const clippedDuration = Math.min(45, Number(decoded.duration.toFixed(1)));
-      const detectedDrop = detectBassDropFromSamples(mono, decoded.sampleRate);
+      let nextCamera = patch.camera ?? prev.camera;
+      const timingChanged =
+        (patch.duration !== undefined && patch.duration !== prev.duration) ||
+        (patch.drop !== undefined && patch.drop !== prev.drop);
 
-      samplesRef.current = mono;
-      sampleRateRef.current = decoded.sampleRate;
-      setPeaks(extractPeaksFromSamples(mono, 110));
-      setAudioBuffer(decoded);
-      setUploadedFile(file);
-      setIsUploadedAudio(true);
-      setAudioName(file.name);
+      if (!patch.camera && timingChanged) {
+        const presetId =
+          activeCameraPresetIdRef.current ??
+          DEFAULT_CAMERA_FOR_TEMPLATE[patch.stageTemplate ?? prev.stageTemplate];
+        const preset = VIRAL_CAMERA_PRESETS.find((p) => p.id === presetId);
+        if (preset) {
+          nextCamera = scaleCameraPreset(preset.points, nextDur, nextDrop);
+        }
+      }
 
-      const blobUrl = URL.createObjectURL(file);
-      setAudioUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return blobUrl;
-      });
+      return { ...prev, ...patch, drop: nextDrop, camera: nextCamera };
+    });
+  }, []);
 
+  const handleApplyLyrics = useCallback(
+    async (fileName: string, lines: CodeLine[], autoSync = false) => {
+      if (autoSync && audioBuffer) {
+        const ok = await handleAutoSyncLyrics({ targetLines: lines, fileName });
+        if (ok) {
+          setWorkspace('editor');
+          currentTimeRef.current = 0;
+          setCurrentTime(0);
+          return;
+        }
+      }
       setProject((prev) => ({
         ...prev,
-        duration: clippedDuration,
-        drop: Math.min(clippedDuration - 0.5, Math.max(0.5, detectedDrop)),
+        fileName,
+        lines,
       }));
-    } catch {
-      setAiError('Could not decode this audio file. Please try an MP3 or WAV clip.');
-    } finally {
-      await ctx.close();
-    }
-  };
-
-  const handleDetectDrop = () => {
-    if (samplesRef.current.length === 0) return;
-    const detected = detectBassDropFromSamples(samplesRef.current, sampleRateRef.current);
-    setProject((prev) => ({
-      ...prev,
-      drop: Math.min(prev.duration - 0.5, Math.max(0.5, detected)),
-    }));
-    handleSeek(detected);
-  };
-
-  const handleConvertLyricsAi = async () => {
-    setAiError(null);
-    setIsConvertingAi(true);
-    try {
-      const res = await fetch('/api/lyrics-to-code', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          lyrics: rawLyrics,
-          songTitle: project.fileName.replace(/\.py$/, ''),
-          duration: project.duration,
-          drop: project.drop,
-          language: 'en',
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to convert lyrics.');
-      }
-      if (Array.isArray(data.lines) && data.lines.length > 0) {
-        setProject((prev) => ({
-          ...prev,
-          fileName:
-            typeof data.fileName === 'string' && data.fileName ? data.fileName : prev.fileName,
-          lines: data.lines.map((l: { code: string; start: number; end: number }, idx: number) => ({
-            id: `ai-${Date.now()}-${idx}`,
-            code: String(l.code || ''),
-            start: Number(l.start ?? 0),
-            end: Number(l.end ?? 1),
-          })),
-        }));
-      }
-    } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Failed to convert lyrics.');
-    } finally {
-      setIsConvertingAi(false);
-    }
-  };
-
-  const handleAiTranscribeAudio = async () => {
-    if (!uploadedFile) return;
-    setAiError(null);
-    setIsTranscribing(true);
-    try {
-      const audioBase64 = await fileToBase64(uploadedFile);
-      const res = await fetch('/api/transcribe-audio', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          audioBase64,
-          mimeType: uploadedFile.type || 'audio/mp3',
-          duration: project.duration,
-          language: 'en',
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Audio transcription failed.');
-      }
-      if (Array.isArray(data.lines) && data.lines.length > 0) {
-        setProject((prev) => ({
-          ...prev,
-          drop:
-            typeof data.dropTime === 'number' && data.dropTime > 0
-              ? Number(data.dropTime.toFixed(1))
-              : prev.drop,
-          lines: data.lines.map((l: { code: string; start: number; end: number }, idx: number) => ({
-            id: `tr-${Date.now()}-${idx}`,
-            code: String(l.code || ''),
-            start: Number(l.start ?? 0),
-            end: Number(l.end ?? 1),
-          })),
-        }));
-        setStudioTab('code');
-      }
-    } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Audio transcription failed.');
-    } finally {
-      setIsTranscribing(false);
-    }
-  };
-
-  const handleUpdateLine = (id: string, patch: Partial<CodeLine>) => {
-    setProject((prev) => ({
-      ...prev,
-      lines: prev.lines.map((l) => (l.id === id ? { ...l, ...patch } : l)),
-    }));
-  };
-
-  const handleAddLine = () => {
-    setProject((prev) => {
-      const last = prev.lines[prev.lines.length - 1];
-      const nextStart = last ? Number(Math.min(prev.duration - 0.5, last.end + 0.2).toFixed(1)) : 0;
-      const nextEnd = Number(Math.min(prev.duration, nextStart + 1.4).toFixed(1));
-      return {
-        ...prev,
-        lines: [
-          ...prev.lines,
-          {
-            id: `line-${Date.now()}`,
-            code: '    print("new line")',
-            start: nextStart,
-            end: nextEnd,
-          },
-        ],
-      };
-    });
-  };
-
-  const handleDeleteLine = (id: string) => {
-    setProject((prev) => ({
-      ...prev,
-      lines: prev.lines.filter((l) => l.id !== id),
-    }));
-  };
-
-  const handleToggleTapSync = () => {
-    if (isTapSyncing) {
-      setIsTapSyncing(false);
-      return;
-    }
-    setTapSyncIndex(0);
-    setIsTapSyncing(true);
-    handleSeek(0);
-    setIsPlaying(true);
-  };
-
-  const frameState = computeFrameState(currentTime, project);
+      setWorkspace('editor');
+      currentTimeRef.current = 0;
+      setCurrentTime(0);
+      showNotice(`Applied ${lines.length} poetic Python lines to the studio`);
+    },
+    [audioBuffer, handleAutoSyncLyrics, showNotice],
+  );
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      <audio ref={audioElRef} preload="auto" className="hidden" />
-
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#0B0E14] text-slate-100">
       <TopBar
-        activeSection={activeSection}
-        onSelectSection={setActiveSection}
-        onOpenExport={() => setExportOpen(true)}
+        activeSection={workspace}
+        onSelectSection={setWorkspace}
+        onOpenExport={() => {
+          pausePlayback();
+          setExportOpen(true);
+        }}
       />
 
-      {/* Mobile Navigation + Project Summary Bar */}
-      <div className="bg-white border-b border-slate-200 px-4 sm:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 md:hidden overflow-x-auto">
-          {(['studio', 'prompts', 'template', 'workflow'] as MainSection[]).map((sec) => (
-            <button
-              key={sec}
-              type="button"
-              onClick={() => setActiveSection(sec)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
-                activeSection === sec
-                  ? 'bg-[#0B2A5B] text-white'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              {NAV_LABELS[sec]}
-            </button>
-          ))}
-        </div>
-
-        <div className="hidden md:flex items-center gap-2 text-xs text-slate-500 tabular-nums">
-          <span className="font-mono font-medium text-slate-800">{project.fileName}</span>
-          <span aria-hidden="true">·</span>
-          <span>{project.lines.length} lines</span>
-          <span aria-hidden="true">·</span>
-          <span>Drop {project.drop.toFixed(1)}s</span>
-          <span aria-hidden="true">·</span>
-          <span>{project.duration.toFixed(1)}s</span>
-        </div>
-
-        <div className="flex items-center gap-2 ml-auto">
-          <label htmlFor="quick-stage-template" className="text-xs font-medium text-slate-500">
-            Stage:
-          </label>
-          <select
-            id="quick-stage-template"
-            value={project.stageTemplate}
-            onChange={(e) =>
-              setProject((prev) => ({
-                ...prev,
-                stageTemplate: e.target.value as StageTemplateId,
-              }))
-            }
-            className="text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200/70 border border-slate-200 rounded-md px-2.5 py-1 focus:outline-none focus:border-[#0062E6] cursor-pointer"
-          >
-            {STAGE_TEMPLATES.map((tpl) => (
-              <option key={tpl.id} value={tpl.id}>
-                {tpl.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      <main className="flex-1 w-full max-w-[1380px] mx-auto px-4 sm:px-8 py-6">
-        {activeSection === 'studio' ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left Workspace Panel */}
-            <div className="order-2 lg:order-1 lg:col-span-7 xl:col-span-8 bg-white border border-slate-200 rounded-xl p-4 sm:p-6">
-              <div
-                role="tablist"
-                aria-label="Studio workflow steps"
-                className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg mb-6"
-              >
-                {STUDIO_TABS.map((tab) => {
-                  const active = studioTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setStudioTab(tab.id)}
-                      className={`px-2 sm:px-3 py-2 text-[11px] sm:text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap truncate ${
-                        active
-                          ? 'bg-white text-[#0B2A5B] shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {studioTab === 'audio' && (
-                <AudioStepPanel
-                  project={project}
-                  audioName={audioName}
-                  isUploadedAudio={isUploadedAudio}
-                  peaks={peaks}
-                  currentTime={currentTime}
-                  onSelectPreset={handleSelectPreset}
-                  onLoadDemoAudio={() => loadDemoAudio()}
-                  onUploadAudio={handleUploadAudio}
-                  onDetectDrop={handleDetectDrop}
-                  onUpdateTimingMeta={(patch) =>
-                    setProject((prev) => ({ ...prev, ...patch }))
-                  }
-                  onSeek={handleSeek}
-                  onAiTranscribeAudio={handleAiTranscribeAudio}
-                  isTranscribing={isTranscribing}
-                  aiError={aiError}
-                />
-              )}
-
-              {studioTab === 'code' && (
-                <CodeTimingPanel
-                  lines={project.lines}
-                  rawLyrics={rawLyrics}
-                  activeLineIndex={frameState.activeLineIndex}
-                  isTapSyncing={isTapSyncing}
-                  tapSyncIndex={tapSyncIndex}
-                  isConvertingAi={isConvertingAi}
-                  aiError={aiError}
-                  onRawLyricsChange={setRawLyrics}
-                  onConvertLyricsAi={handleConvertLyricsAi}
-                  onUpdateLine={handleUpdateLine}
-                  onAddLine={handleAddLine}
-                  onDeleteLine={handleDeleteLine}
-                  onSeekAndPlay={(t) => {
-                    handleSeek(t);
-                    setIsPlaying(true);
-                  }}
-                  onToggleTapSync={handleToggleTapSync}
-                  onStampTapSync={handleStampTapSync}
-                />
-              )}
-
-              {studioTab === 'camera' && (
-                <CameraLookPanel
-                  project={project}
-                  onUpdateProject={(patch) =>
-                    setProject((prev) => ({ ...prev, ...patch }))
-                  }
-                  onSeek={handleSeek}
-                />
-              )}
+      {workspace === 'editor' && (
+        <main className="flex-1 min-h-0 flex flex-col">
+          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12">
+            {/* Left Inspector Panel */}
+            <div className="lg:col-span-5 xl:col-span-4 min-h-0 overflow-hidden">
+              <InspectorPanel
+                project={project}
+                currentTime={currentTime}
+                tapSyncActive={tapSyncActive}
+                tapSyncIndex={tapSyncIndex}
+                isAutoSyncing={isAutoSyncing}
+                hasAudio={Boolean(audioBuffer)}
+                onToggleTapSync={handleToggleTapSync}
+                onStartTapSyncAt={handleStartTapSyncAt}
+                onRecordTap={handleRecordTap}
+                onAutoSyncLyrics={() => void handleAutoSyncLyrics()}
+                onTranscribeLyrics={() => void handleAutoSyncLyrics({ transcribeOnly: true })}
+                onSelectPreset={(preset) => {
+                  lastSyncedWindowRef.current = {
+                    buffer: audioBufferRef.current,
+                    offset: clipOffsetRef.current,
+                    duration: preset.duration,
+                  };
+                  activeCameraPresetIdRef.current = DEFAULT_CAMERA_FOR_TEMPLATE[preset.stageTemplate];
+                  setProject(presetToProject(preset));
+                  handleSeek(0);
+                  showNotice(`Loaded template "${preset.label}"`);
+                }}
+                onSelectCameraPreset={(presetId) => {
+                  activeCameraPresetIdRef.current = presetId;
+                }}
+                onUpdateProject={handleUpdateProject}
+                onSeek={handleSeek}
+              />
             </div>
 
-            {/* Right Sticky 9:16 Live Stage */}
-            <div className="order-1 lg:order-2 lg:col-span-5 xl:col-span-4 lg:sticky lg:top-6">
+            {/* Center 9:16 Video Preview Stage */}
+            <div className="lg:col-span-7 xl:col-span-8 min-h-0 overflow-hidden">
               <StagePreview
                 project={project}
                 currentTime={currentTime}
                 isPlaying={isPlaying}
-                onTogglePlay={handleTogglePlay}
-                onSeek={handleSeek}
+                isMuted={isMuted}
+                playbackRate={playbackRate}
+                onTogglePlay={togglePlay}
                 onRestart={handleRestart}
+                onToggleMute={handleToggleMute}
+                onChangeSpeed={handleChangeSpeed}
               />
             </div>
           </div>
-        ) : (
-          <ReferenceViews section={activeSection} project={project} />
-        )}
-      </main>
+
+          {/* Bottom Waveform & Drop Scrubber */}
+          <TimelineDock
+            project={project}
+            currentTime={currentTime}
+            audioName={audioName}
+            audioDuration={audioBuffer?.duration ?? project.duration}
+            clipOffset={clipOffset}
+            analysis={analysis}
+            isSyncingLyrics={isAutoSyncing}
+            onSeek={handleSeek}
+            onUpdateDrop={(drop) => handleUpdateProject({ drop })}
+            onUploadAudio={handleUploadAudio}
+            onChangeClipOffset={(offset) => {
+              clipOffsetRef.current = offset;
+              setClipOffset(offset);
+              if (isPlaying) startPlaybackAt(currentTimeRef.current, playbackRate, offset);
+            }}
+            onDetectDrop={handleDetectDrop}
+            onDetectLyrics={() => void handleAutoSyncLyrics({ transcribeOnly: true })}
+          />
+        </main>
+      )}
+
+      {workspace === 'lyrics' && (
+        <LyricsConverterView
+          duration={project.duration}
+          drop={project.drop}
+          hasAudio={Boolean(audioBuffer)}
+          isAutoSyncing={isAutoSyncing}
+          onApplyToEditor={(fileName, lines, autoSync) =>
+            void handleApplyLyrics(fileName, lines, autoSync)
+          }
+        />
+      )}
+
+      {(workspace === 'export' || workspace === 'guide') && (
+        <ReferenceViews section={workspace} project={project} />
+      )}
 
       <ExportModal
         open={exportOpen}
         project={project}
         audioBuffer={audioBuffer}
+        clipOffset={clipOffset}
         onClose={() => setExportOpen(false)}
       />
+
+      {apiOutdated && (
+        <div className="shrink-0 bg-amber-500/15 border-b border-amber-500/40 px-4 py-1.5 text-xs text-amber-200 flex items-center justify-between gap-3">
+          <span>
+            Backend sync endpoint is not loaded yet — stop <code className="font-mono">npm run dev</code> (Ctrl+C) and run it again so Groq Whisper sync works.
+          </span>
+          <button
+            type="button"
+            onClick={() => setApiOutdated(false)}
+            className="text-amber-300 hover:text-white cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {notice && (
+        <div className="fixed bottom-5 right-5 z-40 px-4 py-2.5 rounded-lg bg-[#161E2E] border border-blue-500/40 shadow-xl text-xs text-slate-100">
+          {notice}
+        </div>
+      )}
     </div>
   );
 }

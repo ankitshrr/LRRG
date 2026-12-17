@@ -71,6 +71,13 @@ test('computeFrameState switches theme at DROP, tracks activeCol, and types prog
     'line 2 should be partially typed mid-duration',
   );
 
+  const atLineStart = computeFrameState(1.0, SAMPLE_PROJECT);
+  assert.equal(
+    atLineStart.visibleLines[1].typedChars,
+    4,
+    'leading indentation should appear immediately at line.start so visible typing starts on beat',
+  );
+
   const atPeakFlash = computeFrameState(8.04, SAMPLE_PROJECT);
   assert.ok(atPeakFlash.dark > 0.4 && atPeakFlash.dark <= 1);
   assert.ok(atPeakFlash.flash > 0.9, 'flash should peak right after drop');

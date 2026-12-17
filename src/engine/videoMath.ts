@@ -278,27 +278,65 @@ export function interpolateColor(factor: number, lightHex: string, darkHex: stri
 }
 
 /**
- * Scales normalized camera keyframes (tNorm 0..1) cleanly to any project duration & drop timestamp.
+ * Scales normalized camera keyframes (tNorm 0..1) cleanly to any project duration & drop timestamp,
+ * keeping keyframes >= 1.5s apart (when duration permits) so 3D motion stays smooth.
  */
 export function scaleCameraPreset(
   points: Array<{ tNorm: number; anchorDrop?: boolean; zoom: number; turn: number; tilt: number }>,
   duration: number,
   drop: number,
 ): CameraKeyframe[] {
-  return points.map((pt) => {
-    const rawT = pt.anchorDrop ? drop : pt.tNorm * duration;
-    return {
-      t: Number(clamp(rawT, 0, duration).toFixed(2)),
-      zoom: pt.zoom,
-      turn: pt.turn,
-      tilt: pt.tilt,
-    };
-  });
+  const minGap = duration >= 8 ? 1.5 : 0.6;
+  const clampedDrop = clamp(drop, 0, duration);
+
+  const raw = points
+    .map((pt) => {
+      const rawT = pt.anchorDrop ? clampedDrop : pt.tNorm * duration;
+      return {
+        t: Number(clamp(rawT, 0, duration).toFixed(2)),
+        anchorDrop: Boolean(pt.anchorDrop),
+        zoom: pt.zoom,
+        turn: pt.turn,
+        tilt: pt.tilt,
+      };
+    })
+    .sort((a, b) => a.t - b.t);
+
+  // Drop intermediate non-anchor points that sit too close to the anchorDrop or endpoints
+  const filtered: typeof raw = [];
+  for (let i = 0; i < raw.length; i++) {
+    const cur = raw[i];
+    const isEndpoint = i === 0 || i === raw.length - 1;
+    if (cur.anchorDrop || isEndpoint) {
+      filtered.push(cur);
+      continue;
+    }
+    const anchor = raw.find((p) => p.anchorDrop);
+    if (anchor && Math.abs(cur.t - anchor.t) < minGap) {
+      continue;
+    }
+    const prev = filtered[filtered.length - 1];
+    const nextEnd = raw[raw.length - 1].t;
+    if (prev && cur.t - prev.t < minGap) continue;
+    if (nextEnd - cur.t < minGap) continue;
+    filtered.push(cur);
+  }
+
+  return filtered.map(({ t, zoom, turn, tilt }) => ({ t, zoom, turn, tilt }));
 }
+
+const VSCODE_DARK_PLUS_TOKENS: Record<TokenKind, string> = {
+  keyword: '#C586C0',
+  func: '#DCDCAA',
+  str: '#CE9178',
+  comment: '#6A9955',
+  plain: '#D4D4D4',
+};
 
 export function computeFrameState(t: number, project: VideoProject): FrameState {
   const palette = THEME_MOODS[project.mood] ?? THEME_MOODS['deep-violet'];
   const drop = project.drop;
+  const isVsCode = project.stageTemplate !== 'floating-3d';
 
   const dark = interpolate(t, [drop - 0.02, drop + 0.1], [0, 1], { clamp: true });
   const flash = interpolate(
@@ -323,7 +361,14 @@ export function computeFrameState(t: number, project: VideoProject): FrameState 
       : fallback;
 
   const lines = project.lines;
-  const activeLineIndex = lines.reduce((n, b, i) => (t >= b.start ? i : n), 0);
+  let activeLineIndex = -1;
+  let latestStart = -Infinity;
+  for (let i = 0; i < lines.length; i++) {
+    if (t >= lines[i].start && lines[i].start >= latestStart) {
+      latestStart = lines[i].start;
+      activeLineIndex = i;
+    }
+  }
   const scrollOffset = lines.slice(1).reduce(
     (y, b) =>
       y +
@@ -341,11 +386,17 @@ export function computeFrameState(t: number, project: VideoProject): FrameState 
     const line = lines[i];
     if (t < line.start) continue;
 
-    const typedCount = Math.floor(
-      interpolate(t, [line.start, line.end + 0.001], [0, line.code.length], {
-        clamp: true,
-      }),
-    );
+    const leadingSpaces = line.code.length - line.code.trimStart().length;
+    let typedCount: number;
+    if (!line.code.trim() || line.end <= line.start) {
+      typedCount = line.code.length;
+    } else {
+      typedCount = Math.floor(
+        interpolate(t, [line.start, line.end + 0.001], [leadingSpaces, line.code.length], {
+          clamp: true,
+        }),
+      );
+    }
     if (i === activeLineIndex) {
       activeCol = typedCount + 1;
     }
@@ -359,9 +410,10 @@ export function computeFrameState(t: number, project: VideoProject): FrameState 
     const tokens = colored.map((part) => {
       const sliceText = part.text.slice(0, Math.max(0, remaining));
       remaining -= part.text.length;
+      const preDropColor = isVsCode ? VSCODE_DARK_PLUS_TOKENS[part.kind] : part.colorPair[0];
       return {
         text: sliceText,
-        color: pick(part.colorPair),
+        color: pick([preDropColor, part.colorPair[1]]),
       };
     });
 
@@ -382,15 +434,25 @@ export function computeFrameState(t: number, project: VideoProject): FrameState 
     dark,
     flash,
     backgroundColor: pick([palette.lightBg, palette.darkBg]),
-    editorBgColor: pick([palette.editorLightBg, palette.editorDarkBg]),
-    chromeBgColor: pick([palette.chromeLightBg, palette.chromeDarkBg]),
-    statusBarColor: pick([palette.statusLightBg, palette.statusDarkBg]),
-    borderColor: pick(['#CBD5E1', '#2B3154']),
+    editorBgColor: isVsCode
+      ? pick(['#1E1E1E', palette.editorDarkBg])
+      : pick([palette.editorLightBg, palette.editorDarkBg]),
+    chromeBgColor: isVsCode
+      ? pick(['#181818', palette.chromeDarkBg])
+      : pick([palette.chromeLightBg, palette.chromeDarkBg]),
+    statusBarColor: isVsCode
+      ? pick(['#007ACC', palette.statusDarkBg])
+      : pick([palette.statusLightBg, palette.statusDarkBg]),
+    borderColor: isVsCode ? pick(['#2D2D30', '#2B3154']) : pick(['#CBD5E1', '#2B3154']),
     radialGlowColor: palette.radialGlow,
     accentGlowColor: palette.accentGlow,
     flashColor: palette.flashColor,
-    commentColor: pick(palette.tokens.comment),
-    cursorColor: pick(palette.tokens.plain),
+    commentColor: isVsCode
+      ? pick(['#858585', palette.tokens.comment[1]])
+      : pick(palette.tokens.comment),
+    cursorColor: isVsCode
+      ? pick(['#D4D4D4', palette.tokens.plain[1]])
+      : pick(palette.tokens.plain),
     zoom: camVal('zoom', 1),
     turn: camVal('turn', -8),
     tilt: camVal('tilt', -3),
@@ -569,11 +631,11 @@ const LINE_HEIGHT = ${project.lineHeight};
 const FONT_SIZE = ${project.fontSize};
 
 const COLORS = {
-  keyword: ['${palette.tokens.keyword[0]}', '${palette.tokens.keyword[1]}'],
-  func: ['${palette.tokens.func[0]}', '${palette.tokens.func[1]}'],
-  str: ['${palette.tokens.str[0]}', '${palette.tokens.str[1]}'],
-  comment: ['${palette.tokens.comment[0]}', '${palette.tokens.comment[1]}'],
-  plain: ['${palette.tokens.plain[0]}', '${palette.tokens.plain[1]}'],
+  keyword: ['${useVsCodeFrame ? '#C586C0' : palette.tokens.keyword[0]}', '${palette.tokens.keyword[1]}'],
+  func: ['${useVsCodeFrame ? '#DCDCAA' : palette.tokens.func[0]}', '${palette.tokens.func[1]}'],
+  str: ['${useVsCodeFrame ? '#CE9178' : palette.tokens.str[0]}', '${palette.tokens.str[1]}'],
+  comment: ['${useVsCodeFrame ? '#6A9955' : palette.tokens.comment[0]}', '${palette.tokens.comment[1]}'],
+  plain: ['${useVsCodeFrame ? '#D4D4D4' : palette.tokens.plain[0]}', '${palette.tokens.plain[1]}'],
 };
 
 const PATTERN = new RegExp(
@@ -618,7 +680,14 @@ export const Video = () => {
       smooth,
     );
 
-  const active = LINES.reduce((n, b, i) => (t >= b.start ? i : n), 0);
+  let active = -1;
+  let latestStart = -Infinity;
+  for (let i = 0; i < LINES.length; i++) {
+    if (t >= LINES[i].start && LINES[i].start >= latestStart) {
+      latestStart = LINES[i].start;
+      active = i;
+    }
+  }
   const scroll = LINES.slice(1).reduce(
     (y, b) =>
       y + interpolate(t, [b.start - 0.35, b.start + 0.35], [0, 1], smooth),
@@ -651,8 +720,8 @@ export const Video = () => {
             height: ${useVsCodeFrame ? 1140 : 'auto'},
             borderRadius: ${useVsCodeFrame ? 28 : 0},
             overflow: ${useVsCodeFrame ? "'hidden'" : "'visible'"},
-            backgroundColor: ${useVsCodeFrame ? `pick(['${palette.editorLightBg}', '${palette.editorDarkBg}'])` : "'transparent'"},
-            border: ${useVsCodeFrame ? `\`2px solid \${pick(['#CBD5E1', '#2B3154'])}\`` : "'none'"},
+            backgroundColor: ${useVsCodeFrame ? `pick(['#1E1E1E', '${palette.editorDarkBg}'])` : "'transparent'"},
+            border: ${useVsCodeFrame ? `\`2px solid \${pick(['#2D2D30', '#2B3154'])}\`` : "'none'"},
             boxShadow: ${useVsCodeFrame ? "'0 40px 100px rgba(0,0,0,0.45)'" : "'none'"},
             transformOrigin: '${useVsCodeFrame ? '470px 570px' : '360px 42px'}',
             transform: [
@@ -673,8 +742,8 @@ export const Video = () => {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              background: pick(['${palette.chromeLightBg}', '${palette.chromeDarkBg}']),
-              borderBottom: \`1px solid \${pick(['#E2E8F0', '#1E243E'])}\`,
+              background: pick(['#181818', '${palette.chromeDarkBg}']),
+              borderBottom: \`1px solid \${pick(['#2D2D30', '#1E243E'])}\`,
             }}
           >
             <div style={{display: 'flex', gap: 12}}>
@@ -687,17 +756,20 @@ export const Video = () => {
           </div>`
               : ''
           }
-          <div style={{position: 'relative', padding: ${useVsCodeFrame ? "'80px 48px'" : "'0'"}, transform: \`translateY(\${-scroll * LINE_HEIGHT}px)\`}}>
+          <div style={{position: 'relative', padding: ${useVsCodeFrame ? "'80px 48px'" : "'0'"}, transform: \`translateY(\${${useVsCodeFrame ? 'Math.min(0, (3.5 - scroll) * LINE_HEIGHT)' : '-scroll * LINE_HEIGHT'}}px)\`}}>
             {LINES.map((b, i) => {
               if (t < b.start) return null;
-              let left = Math.floor(
-                interpolate(
-                  t,
-                  [b.start, b.end + 0.001],
-                  [0, b.code.length],
-                  clamp,
-                ),
-              );
+              const leading = b.code.length - b.code.trimStart().length;
+              let left = !b.code.trim() || b.end <= b.start
+                ? b.code.length
+                : Math.floor(
+                    interpolate(
+                      t,
+                      [b.start, b.end + 0.001],
+                      [leading, b.code.length],
+                      clamp,
+                    ),
+                  );
               const age = Math.max(0, scroll - i - 1);
               return (
                 <div

@@ -26,6 +26,11 @@ export const STAGE_TEMPLATES: Array<{
   description: string;
 }> = [
   {
+    id: 'floating-3d',
+    name: 'Floating 3D Minimal',
+    description: 'Clean floating 3D code plane without window chrome',
+  },
+  {
     id: 'vscode-window',
     name: 'VS Code IDE Window',
     description: 'Full editor tabs, breadcrumbs, line gutter & bottom status bar',
@@ -39,11 +44,6 @@ export const STAGE_TEMPLATES: Array<{
     id: 'vscode-glass',
     name: 'VS Code Frosted Glass',
     description: 'Translucent macOS-style editor floating over vivid backdrop',
-  },
-  {
-    id: 'floating-3d',
-    name: 'Floating 3D Minimal',
-    description: 'Clean floating 3D code plane without window chrome',
   },
 ];
 
@@ -89,82 +89,113 @@ export interface ViralCameraPreset {
 
 export const VIRAL_CAMERA_PRESETS: ViralCameraPreset[] = [
   {
-    id: 'viral-snap-zoom',
-    label: 'Viral TikTok Snap-Zoom',
+    id: 'cinematic-pullback',
+    label: 'Cinematic 3D Pullback',
+    tag: 'Balanced 3D',
+    points: [
+      { tNorm: 0, zoom: 0.84, turn: -9, tilt: -2 },
+      { tNorm: 0.28, zoom: 0.9, turn: 5, tilt: 1.5 },
+      { tNorm: 0.5, anchorDrop: true, zoom: 0.98, turn: -3, tilt: -1 },
+      { tNorm: 0.78, zoom: 0.86, turn: -9, tilt: -2 },
+      { tNorm: 1, zoom: 0.92, turn: 6, tilt: 1.5 },
+    ],
+  },
+  {
+    id: 'floating-depth',
+    label: 'Floating Depth Glide',
+    tag: 'Wide 3D',
+    points: [
+      { tNorm: 0, zoom: 0.8, turn: -10, tilt: -2 },
+      { tNorm: 0.28, zoom: 0.87, turn: -4, tilt: -1 },
+      { tNorm: 0.5, anchorDrop: true, zoom: 0.95, turn: 6, tilt: 2 },
+      { tNorm: 0.78, zoom: 0.84, turn: 9, tilt: 2 },
+      { tNorm: 1, zoom: 0.9, turn: -5, tilt: -1 },
+    ],
+  },
+  {
+    id: 'beat-snap-in',
+    label: 'Beat Drop Snap-In',
     tag: 'Punchy drop',
     points: [
-      { tNorm: 0, zoom: 1.02, turn: -10, tilt: -3 },
-      { tNorm: 0.25, zoom: 1.24, turn: 6, tilt: 2 },
-      { tNorm: 0.44, zoom: 0.96, turn: 12, tilt: 4 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 1.48, turn: -4, tilt: -2 },
-      { tNorm: 0.72, zoom: 1.15, turn: -14, tilt: -4 },
-      { tNorm: 1, zoom: 1.32, turn: 8, tilt: 3 },
+      { tNorm: 0, zoom: 0.88, turn: -7, tilt: -2 },
+      { tNorm: 0.3, zoom: 0.8, turn: 8, tilt: 2 },
+      { tNorm: 0.5, anchorDrop: true, zoom: 1.0, turn: -2, tilt: 0 },
+      { tNorm: 0.76, zoom: 0.85, turn: -8, tilt: -2 },
+      { tNorm: 1, zoom: 0.93, turn: 5, tilt: 1 },
     ],
   },
   {
-    id: 'whip-pan-drop',
-    label: 'Beat Drop Whip-Pan',
-    tag: '3D swing',
+    id: 'slow-dolly',
+    label: 'Slow Studio Dolly',
+    tag: 'Smooth build',
     points: [
-      { tNorm: 0, zoom: 0.98, turn: -16, tilt: -4 },
-      { tNorm: 0.42, zoom: 1.08, turn: -12, tilt: -3 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 1.36, turn: 14, tilt: 4 },
-      { tNorm: 0.75, zoom: 1.18, turn: 4, tilt: 1 },
-      { tNorm: 1, zoom: 1.28, turn: -8, tilt: -2 },
+      { tNorm: 0, zoom: 0.78, turn: 9, tilt: 2 },
+      { tNorm: 0.3, zoom: 0.85, turn: 4, tilt: 1 },
+      { tNorm: 0.5, anchorDrop: true, zoom: 0.93, turn: -2, tilt: 0 },
+      { tNorm: 0.78, zoom: 0.97, turn: -8, tilt: -2 },
+      { tNorm: 1, zoom: 0.91, turn: -4, tilt: -1 },
     ],
   },
   {
-    id: 'macro-keystroke',
-    label: 'Macro Keystroke Focus',
-    tag: 'Close-up',
-    points: [
-      { tNorm: 0, zoom: 1.22, turn: -6, tilt: -2 },
-      { tNorm: 0.3, zoom: 1.42, turn: 5, tilt: 2 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 1.56, turn: -3, tilt: -1 },
-      { tNorm: 0.8, zoom: 1.38, turn: 7, tilt: 2 },
-      { tNorm: 1, zoom: 1.25, turn: -5, tilt: -2 },
-    ],
-  },
-  {
-    id: 'cinematic-dolly',
-    label: 'Cinematic Dolly & Tilt',
-    tag: 'Slow build',
-    points: [
-      { tNorm: 0, zoom: 0.92, turn: 12, tilt: 4 },
-      { tNorm: 0.35, zoom: 1.12, turn: 6, tilt: 2 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 1.34, turn: -2, tilt: 0 },
-      { tNorm: 0.8, zoom: 1.44, turn: -10, tilt: -3 },
-      { tNorm: 1, zoom: 1.5, turn: -14, tilt: -4 },
-    ],
-  },
-  {
-    id: 'classic-3d',
-    label: 'Classic 3D Orbit',
-    tag: 'Balanced',
-    points: [
-      { tNorm: 0, zoom: 1.0, turn: -14, tilt: -5 },
-      { tNorm: 0.2, zoom: 1.25, turn: 8, tilt: 3 },
-      { tNorm: 0.38, zoom: 1.05, turn: 14, tilt: 5 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 1.4, turn: -4, tilt: -2 },
-      { tNorm: 0.72, zoom: 1.1, turn: -14, tilt: -5 },
-      { tNorm: 1, zoom: 1.32, turn: 10, tilt: 4 },
-    ],
-  },
-  {
-    id: 'gentle-drift',
-    label: 'Gentle Reading Drift',
+    id: 'gentle-orbit',
+    label: 'Gentle Reading Orbit',
     tag: 'Ultra legible',
     points: [
-      { tNorm: 0, zoom: 1.0, turn: -5, tilt: -1 },
-      { tNorm: 0.35, zoom: 1.08, turn: 4, tilt: 1 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 1.18, turn: -2, tilt: 0 },
-      { tNorm: 0.8, zoom: 1.08, turn: 5, tilt: 1 },
-      { tNorm: 1, zoom: 1.14, turn: -3, tilt: -1 },
+      { tNorm: 0, zoom: 0.84, turn: -5, tilt: -1 },
+      { tNorm: 0.3, zoom: 0.88, turn: 3, tilt: 1 },
+      { tNorm: 0.5, anchorDrop: true, zoom: 0.94, turn: -2, tilt: 0 },
+      { tNorm: 0.78, zoom: 0.86, turn: 4, tilt: 1 },
+      { tNorm: 1, zoom: 0.9, turn: -3, tilt: -1 },
     ],
   },
 ];
 
+export const DEFAULT_CAMERA_FOR_TEMPLATE: Record<StageTemplateId, string> = {
+  'floating-3d': 'floating-depth',
+  'vscode-window': 'cinematic-pullback',
+  'vscode-terminal': 'gentle-orbit',
+  'vscode-glass': 'slow-dolly',
+};
+
 export const SONG_PRESETS: SongPreset[] = [
+  {
+    id: 'come-home-floating',
+    label: 'Come Home (Floating 3D)',
+    fileName: 'come_home.py',
+    duration: 16,
+    drop: 8,
+    mood: 'deep-violet',
+    stageTemplate: 'floating-3d',
+    backdropStyle: 'clean-solid',
+    rawLyrics: `Come home
+Rain on my window
+Wait by the front door
+And tonight...
+If I'm missing you
+Call one more time
+While wide awake
+Remember you
+Come home`,
+    lines: [
+      { id: 'fl-1', code: 'def come_home(you):', start: 0.0, end: 0.9 },
+      { id: 'fl-2', code: '    rain = "on my window"', start: 1.0, end: 2.8 },
+      { id: 'fl-3', code: '    wait("by the front door")', start: 3.0, end: 4.8 },
+      { id: 'fl-4', code: '', start: 4.9, end: 4.9 },
+      { id: 'fl-5', code: '    # and tonight...', start: 6.0, end: 7.6 },
+      { id: 'fl-6', code: '    if missing(you):', start: 8.0, end: 9.4 },
+      { id: 'fl-7', code: '        call("one more time")', start: 9.6, end: 11.4 },
+      { id: 'fl-8', code: '    while wide_awake:', start: 11.8, end: 13.0 },
+      { id: 'fl-9', code: '        remember(you)', start: 13.1, end: 14.0 },
+      { id: 'fl-10', code: '    return "come home"', start: 14.2, end: 15.4 },
+    ],
+    camera: [
+      { t: 0, zoom: 0.8, turn: -10, tilt: -2 },
+      { t: 4.5, zoom: 0.87, turn: -4, tilt: -1 },
+      { t: 8, zoom: 0.95, turn: 6, tilt: 2 },
+      { t: 12.5, zoom: 0.84, turn: 9, tilt: 2 },
+      { t: 16, zoom: 0.9, turn: -5, tilt: -1 },
+    ],
+  },
   {
     id: 'come-home-en',
     label: 'Come Home (VS Code)',
@@ -196,12 +227,11 @@ Come home`,
       { id: 'en-10', code: '    return "come home"', start: 14.2, end: 15.4 },
     ],
     camera: [
-      { t: 0, zoom: 1.02, turn: -10, tilt: -3 },
-      { t: 3, zoom: 1.24, turn: 6, tilt: 2 },
-      { t: 6, zoom: 0.96, turn: 12, tilt: 4 },
-      { t: 8, zoom: 1.48, turn: -4, tilt: -2 },
-      { t: 11, zoom: 1.15, turn: -14, tilt: -4 },
-      { t: 16, zoom: 1.32, turn: 8, tilt: 3 },
+      { t: 0, zoom: 0.84, turn: -9, tilt: -2 },
+      { t: 4.5, zoom: 0.9, turn: 5, tilt: 1.5 },
+      { t: 8, zoom: 0.98, turn: -3, tilt: -1 },
+      { t: 12.5, zoom: 0.86, turn: -9, tilt: -2 },
+      { t: 16, zoom: 0.92, turn: 6, tilt: 1.5 },
     ],
   },
   {
@@ -232,11 +262,11 @@ Never look back`,
       { id: 'nr-8', code: '        return "no turning back"', start: 13.7, end: 15.5 },
     ],
     camera: [
-      { t: 0, zoom: 0.98, turn: -16, tilt: -4 },
-      { t: 6, zoom: 1.08, turn: -12, tilt: -3 },
-      { t: 8, zoom: 1.36, turn: 14, tilt: 4 },
-      { t: 12, zoom: 1.18, turn: 4, tilt: 1 },
-      { t: 16, zoom: 1.28, turn: -8, tilt: -2 },
+      { t: 0, zoom: 0.78, turn: 9, tilt: 2 },
+      { t: 4.8, zoom: 0.85, turn: 4, tilt: 1 },
+      { t: 8, zoom: 0.93, turn: -2, tilt: 0 },
+      { t: 12.5, zoom: 0.97, turn: -8, tilt: -2 },
+      { t: 16, zoom: 0.91, turn: -4, tilt: -1 },
     ],
   },
   {
@@ -269,11 +299,11 @@ We made it`,
       { id: 'md-9', code: '    return "we made it"', start: 14.4, end: 15.6 },
     ],
     camera: [
-      { t: 0, zoom: 1.0, turn: -10, tilt: -3 },
-      { t: 4, zoom: 1.24, turn: 8, tilt: 2 },
-      { t: 8, zoom: 1.42, turn: -4, tilt: -1 },
-      { t: 12, zoom: 1.14, turn: -12, tilt: -3 },
-      { t: 16, zoom: 1.3, turn: 6, tilt: 2 },
+      { t: 0, zoom: 0.84, turn: -5, tilt: -1 },
+      { t: 4.8, zoom: 0.88, turn: 3, tilt: 1 },
+      { t: 8, zoom: 0.94, turn: -2, tilt: 0 },
+      { t: 12.5, zoom: 0.86, turn: 4, tilt: 1 },
+      { t: 16, zoom: 0.9, turn: -3, tilt: -1 },
     ],
   },
 ];

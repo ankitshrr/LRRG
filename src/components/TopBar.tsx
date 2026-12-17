@@ -1,7 +1,7 @@
 import React from 'react';
-import { Download } from 'lucide-react';
+import { Film } from 'lucide-react';
 
-export type MainSection = 'studio' | 'prompts' | 'template' | 'workflow';
+export type MainSection = 'editor' | 'lyrics' | 'export' | 'guide';
 
 interface TopBarProps {
   activeSection: MainSection;
@@ -10,10 +10,10 @@ interface TopBarProps {
 }
 
 const NAV_ITEMS: Array<{ id: MainSection; label: string }> = [
-  { id: 'studio', label: 'Studio' },
-  { id: 'prompts', label: 'Prompts' },
-  { id: 'template', label: 'Template' },
-  { id: 'workflow', label: 'Workflow' },
+  { id: 'editor', label: 'Editor' },
+  { id: 'lyrics', label: 'Lyrics Converter' },
+  { id: 'export', label: 'Remotion Code' },
+  { id: 'guide', label: 'Guide' },
 ];
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -22,19 +22,16 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenExport,
 }) => {
   return (
-    <header className="bg-white border-b border-slate-200 px-4 sm:px-8 h-16 flex items-center justify-between gap-8">
-      <a
-        href="#studio"
-        onClick={(e) => {
-          e.preventDefault();
-          onSelectSection('studio');
-        }}
-        className="text-lg font-bold tracking-tight text-[#0B2A5B] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0062E6] rounded"
+    <header className="shrink-0 h-14 px-6 border-b border-white/[0.08] bg-[#0F1420] flex items-center justify-between gap-8">
+      <button
+        type="button"
+        onClick={() => onSelectSection('editor')}
+        className="text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer"
       >
         CodeBeat Studio
-      </a>
+      </button>
 
-      <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-6">
+      <nav aria-label="Primary navigation" className="flex items-center gap-6 text-sm font-medium overflow-x-auto">
         {NAV_ITEMS.map((item) => {
           const isActive = activeSection === item.id;
           return (
@@ -42,10 +39,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               key={item.id}
               type="button"
               onClick={() => onSelectSection(item.id)}
-              className={`py-1 text-sm font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0062E6] ${
+              className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
                 isActive
-                  ? 'border-[#0062E6] text-[#0B2A5B]'
-                  : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
+                  ? 'text-white border-blue-500'
+                  : 'text-slate-400 border-transparent hover:text-slate-200'
               }`}
             >
               {item.label}
@@ -58,10 +55,10 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onOpenExport}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#0062E6] hover:bg-[#0050BD] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0062E6]"
+          className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <Download className="w-4 h-4" aria-hidden="true" />
-          <span>Export Video</span>
+          <Film className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Render Video</span>
         </button>
       </div>
     </header>

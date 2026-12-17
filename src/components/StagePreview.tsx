@@ -1,41 +1,52 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw, Smartphone } from 'lucide-react';
+import { Pause, Play, RotateCcw, Smartphone, Volume2, VolumeX } from 'lucide-react';
 import { computeFrameState, type VideoProject } from '../engine/videoMath';
 
 interface StagePreviewProps {
   project: VideoProject;
   currentTime: number;
   isPlaying: boolean;
+  isMuted: boolean;
+  playbackRate: number;
   onTogglePlay: () => void;
-  onSeek: (time: number) => void;
   onRestart: () => void;
+  onToggleMute: () => void;
+  onChangeSpeed: (rate: number) => void;
 }
 
 export const StagePreview: React.FC<StagePreviewProps> = ({
   project,
   currentTime,
   isPlaying,
+  isMuted,
+  playbackRate,
   onTogglePlay,
-  onSeek,
   onRestart,
+  onToggleMute,
+  onChangeSpeed,
 }) => {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(0.32);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const [stageHeight, setStageHeight] = useState(540);
   const [showSafeZones, setShowSafeZones] = useState(false);
 
   useEffect(() => {
-    const updateScale = () => {
-      if (!containerRef.current) return;
-      const width = containerRef.current.clientWidth;
-      if (width > 0) {
-        setScale(width / 1080);
-      }
+    const el = wrapperRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      const maxH = Math.max(260, rect.height - 16);
+      const maxW = Math.max(150, rect.width - 16);
+      const heightFromW = maxW * (1920 / 1080);
+      setStageHeight(Math.min(maxH, heightFromW));
     };
-    updateScale();
-    const observer = new ResizeObserver(updateScale);
-    if (containerRef.current) observer.observe(containerRef.current);
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(el);
     return () => observer.disconnect();
   }, []);
+
+  const scale = stageHeight / 1920;
+  const stageWidth = stageHeight * (1080 / 1920);
 
   const frame = computeFrameState(currentTime, project);
   const currentFrameNum = Math.round(currentTime * 60);
@@ -44,6 +55,8 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
   const isVsCode = project.stageTemplate !== 'floating-3d';
   const isGlass = project.stageTemplate === 'vscode-glass';
   const isTerminal = project.stageTemplate === 'vscode-terminal';
+  const anchorRow = isTerminal ? 2.5 : 3.5;
+  const vsCodeScrollY = Math.min(0, (anchorRow - frame.scrollOffset) * project.lineHeight);
 
   // Subtle deterministic equalizer bars when in terminal split mode
   const eqBars = [0, 1, 2, 3, 4, 5, 6, 7].map((idx) => {
@@ -152,40 +165,23 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold text-[#0B2A5B]">9:16 Live Stage</h2>
-          <p className="text-xs text-slate-500 tabular-nums mt-0.5">
-            1080 × 1920 · 60 fps · {isPostDrop ? 'Dark Phase' : 'Light Phase'}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setShowSafeZones((v) => !v)}
-          aria-pressed={showSafeZones}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            showSafeZones
-              ? 'bg-blue-50 border-blue-200 text-[#0B2A5B]'
-              : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Phone Safe Zones</span>
-        </button>
-      </div>
-
+    <div className="flex flex-col h-full min-h-0 bg-[#0B0E14]">
       {/* 9:16 Stage Frame */}
-      <div className="flex justify-center">
+      <div
+        ref={wrapperRef}
+        className="flex-1 min-h-0 flex items-center justify-center p-4 overflow-hidden"
+      >
         <div
-          ref={containerRef}
           data-testid="stage-preview"
           data-stage-template={project.stageTemplate}
           data-backdrop-style={project.backdropStyle}
           data-theme-phase={isPostDrop ? 'dark' : 'light'}
           data-active-line={frame.activeLineIndex}
-          className="relative w-full max-w-[340px] aspect-[9/16] rounded-xl overflow-hidden border border-slate-300 shadow-sm bg-[#DCE6F7]"
+          style={{
+            width: `${stageWidth}px`,
+            height: `${stageHeight}px`,
+          }}
+          className="relative rounded-xl overflow-hidden border border-white/10 shadow-[0_24px_80px_rgba(0,0,0,0.65)] shrink-0"
         >
           <div
             style={{
@@ -224,8 +220,8 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                     flexDirection: 'column',
                     backgroundColor: isGlass
                       ? isPostDrop
-                        ? 'rgba(13, 17, 36, 0.72)'
-                        : 'rgba(255, 255, 255, 0.78)'
+                        ? 'rgba(13, 17, 36, 0.78)'
+                        : 'rgba(30, 30, 30, 0.86)'
                       : frame.editorBgColor,
                     backdropFilter: isGlass ? 'blur(26px)' : 'none',
                     border: `2px solid ${
@@ -236,8 +232,8 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                       : '0 32px 80px rgba(15, 23, 42, 0.16)',
                     transformOrigin: '444px 570px',
                     transform: [
-                      `scale(${(0.88 + (frame.zoom - 1) * 0.62).toFixed(3)})`,
-                      'rotateX(8deg)',
+                      `scale(${frame.zoom.toFixed(3)})`,
+                      'rotateX(7deg)',
                       `rotateY(${frame.turn}deg)`,
                       `rotateZ(${frame.tilt}deg)`,
                     ].join(' '),
@@ -317,7 +313,7 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                         backgroundColor: isGlass
                           ? isPostDrop
                             ? 'rgba(255,255,255,0.06)'
-                            : 'rgba(255,255,255,0.65)'
+                            : 'rgba(255,255,255,0.08)'
                           : frame.editorBgColor,
                         borderTop: `3px solid ${frame.statusBarColor}`,
                         borderRight: `1px solid ${frame.borderColor}`,
@@ -384,6 +380,7 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                     <div
                       style={{
                         width: 58,
+                        backgroundColor: isGlass ? 'transparent' : frame.chromeBgColor,
                         borderRight: `1px solid ${frame.borderColor}66`,
                         display: 'flex',
                         flexDirection: 'column',
@@ -391,7 +388,7 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                         paddingTop: 28,
                         gap: 28,
                         color: frame.commentColor,
-                        opacity: 0.45,
+                        opacity: 0.75,
                         fontSize: 22,
                         flexShrink: 0,
                       }}
@@ -413,7 +410,7 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                       <div
                         style={{
                           position: 'relative',
-                          transform: `translateY(${Math.max(-project.lineHeight * 3, (1.5 - frame.scrollOffset) * project.lineHeight * 0.45)}px)`,
+                          transform: `translateY(${vsCodeScrollY}px)`,
                         }}
                       >
                         {frame.visibleLines.map((line) => (
@@ -435,9 +432,7 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                                   ? `blur(${line.blurPx.toFixed(2)}px)`
                                   : 'none',
                               backgroundColor: line.isActive
-                                ? isPostDrop
-                                  ? 'rgba(255, 255, 255, 0.045)'
-                                  : 'rgba(15, 23, 42, 0.04)'
+                                ? 'rgba(255, 255, 255, 0.05)'
                                 : 'transparent',
                               borderRadius: 10,
                               paddingRight: 16,
@@ -496,7 +491,7 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                       style={{
                         height: 220,
                         borderTop: `1px solid ${frame.borderColor}`,
-                        backgroundColor: isPostDrop ? '#050814' : '#F8FAFC',
+                        backgroundColor: isPostDrop ? '#050814' : '#181818',
                         padding: '18px 28px',
                         display: 'flex',
                         flexDirection: 'column',
@@ -529,7 +524,7 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                         </div>
                         <div
                           style={{
-                            color: isPostDrop ? '#34D399' : '#0284C7',
+                            color: isPostDrop ? '#34D399' : '#4EC9B0',
                             fontWeight: 600,
                           }}
                         >
@@ -586,7 +581,7 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                       <span>
-                        Ln {frame.activeLineIndex + 1}, Col {frame.activeCol}
+                        Ln {Math.max(0, frame.activeLineIndex) + 1}, Col {frame.activeCol}
                       </span>
                       <span>UTF-8</span>
                       <span>Python 3.12</span>
@@ -757,68 +752,91 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
         </div>
       </div>
 
-      {/* Transport Controls */}
-      <div className="flex flex-col gap-2.5 pt-1">
-        <div className="relative flex items-center">
-          <input
-            type="range"
-            aria-label="Timeline position in seconds"
-            min={0}
-            max={project.duration}
-            step={0.05}
-            value={currentTime}
-            onChange={(e) => onSeek(Number(e.target.value))}
-            className="w-full accent-[#0062E6] cursor-pointer h-2 bg-slate-200 rounded-lg"
-          />
-          <div
-            aria-hidden="true"
-            title={`Drop: ${project.drop}s`}
-            style={{
-              left: `${Math.min(100, Math.max(0, (project.drop / project.duration) * 100))}%`,
-            }}
-            className="absolute -top-1.5 w-0.5 h-5 bg-amber-500 pointer-events-none"
-          />
+      {/* Transport Bar */}
+      <div className="shrink-0 h-12 px-4 border-t border-white/[0.08] bg-[#111622] flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+            title="Play / Pause (Space)"
+            className="h-8 px-3 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {isPlaying ? (
+              <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <Play className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+            <span>{isPlaying ? 'Pause' : 'Play'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onRestart}
+            title="Restart from 0.0s"
+            aria-label="Restart"
+            className="h-8 w-8 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleMute}
+            title={isMuted ? 'Unmute audio' : 'Mute audio'}
+            aria-label={isMuted ? 'Unmute' : 'Mute'}
+            className="h-8 w-8 rounded-md bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
+          >
+            {isMuted ? (
+              <VolumeX className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+          </button>
         </div>
 
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onTogglePlay}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0B2A5B] hover:bg-[#133C7E] rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              {isPlaying ? (
-                <>
-                  <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Pause</span>
-                </>
-              ) : (
-                <>
-                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Play</span>
-                </>
-              )}
-            </button>
+        <div className="font-mono text-xs tabular-nums text-slate-300 flex items-center gap-2 whitespace-nowrap">
+          <span className="text-white font-medium">{currentTime.toFixed(2)}s</span>
+          <span className="text-slate-600">/</span>
+          <span className="text-slate-400">{project.duration.toFixed(2)}s</span>
+          <span className="text-slate-600 hidden sm:inline">·</span>
+          <span className="text-slate-400 hidden sm:inline">
+            Frame {currentFrameNum}/{totalFrames}
+          </span>
+        </div>
 
-            <button
-              type="button"
-              onClick={onRestart}
-              aria-label="Restart"
-              className="inline-flex items-center justify-center p-2 text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center bg-white/[0.04] rounded-md p-0.5 border border-white/[0.06]">
+            {[0.5, 1].map((rate) => (
+              <button
+                key={rate}
+                type="button"
+                onClick={() => onChangeSpeed(rate)}
+                className={`px-2 py-1 text-[11px] font-mono tabular-nums rounded transition-colors cursor-pointer whitespace-nowrap ${
+                  playbackRate === rate
+                    ? 'bg-white/15 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {rate}x
+              </button>
+            ))}
           </div>
 
-          <div className="text-xs text-slate-600 tabular-nums text-right">
-            <span className="font-semibold text-slate-900">{currentTime.toFixed(2)}s</span>
-            {' / '}
-            <span>{project.duration.toFixed(1)}s</span>
-            <span className="hidden sm:inline text-slate-400">
-              {' '}
-              · f{currentFrameNum}/{totalFrames}
-            </span>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowSafeZones((v) => !v)}
+            aria-pressed={showSafeZones}
+            title="Toggle phone UI safe-zone overlay"
+            className={`h-8 px-2.5 rounded-md text-xs font-medium flex items-center gap-1.5 border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              showSafeZones
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden md:inline">Safe Zone</span>
+          </button>
         </div>
       </div>
     </div>
