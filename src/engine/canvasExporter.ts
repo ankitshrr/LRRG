@@ -1,0 +1,408 @@
+import { computeFrameState, type VideoProject } from './videoMath';
+
+export interface ExportProgress {
+  progress: number;
+  currentTime: number;
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  ctx.closePath();
+}
+
+export async function exportVideoToWebm(
+  project: VideoProject,
+  audioBuffer: AudioBuffer | null,
+  onProgress: (info: ExportProgress) => void,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const width = 720;
+  const height = 1280;
+  const scaleFactor = width / 1080;
+  const fps = 30;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Could not initialize 2D canvas for export.');
+  }
+
+  const stream = canvas.captureStream(fps);
+  let audioCtx: AudioContext | null = null;
+  let audioSource: AudioBufferSourceNode | null = null;
+
+  if (audioBuffer) {
+    try {
+      audioCtx = new AudioContext();
+      const dest = audioCtx.createMediaStreamDestination();
+      audioSource = audioCtx.createBufferSource();
+      audioSource.buffer = audioBuffer;
+      audioSource.connect(dest);
+      for (const track of dest.stream.getAudioTracks()) {
+        stream.addTrack(track);
+      }
+    } catch {
+      // Fallback to silent video if Web Audio routing is unavailable
+    }
+  }
+
+  const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
+    ? 'video/webm;codecs=vp9,opus'
+    : MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+      ? 'video/webm;codecs=vp8'
+      : 'video/webm';
+
+  const recorder = new MediaRecorder(stream, {
+    mimeType,
+    videoBitsPerSecond: 4_500_000,
+  });
+
+  const chunks: BlobPart[] = [];
+  recorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) chunks.push(e.data);
+  };
+
+  const stoppedPromise = new Promise<Blob>((resolve, reject) => {
+    recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+    recorder.onerror = () => reject(new Error('MediaRecorder failed during export.'));
+  });
+
+  const drawFrameAt = (t: number) => {
+    const state = computeFrameState(t, project);
+    const isVsCode = project.stageTemplate !== 'floating-3d';
+    const isTerminal = project.stageTemplate === 'vscode-terminal';
+
+    ctx.save();
+    ctx.clearRect(0, 0, width, height);
+
+    // Base background
+    ctx.fillStyle = state.backgroundColor;
+    ctx.fillRect(0, 0, width, height);
+
+    // Backdrop pattern
+    if (project.backdropStyle === 'studio-grid') {
+      ctx.fillStyle =
+        state.dark > 0.5 ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.12)';
+      const step = 36 * scaleFactor;
+      for (let gx = step; gx < width; gx += step) {
+        for (let gy = step; gy < height; gy += step) {
+          ctx.beginPath();
+          ctx.arc(gx, gy, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Radial glow
+    if (state.dark > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = state.dark;
+      const grad = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.48,
+        0,
+        width * 0.5,
+        height * 0.48,
+        width * 0.72,
+      );
+      grad.addColorStop(0, state.radialGlowColor);
+      grad.addColorStop(1, 'transparent');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
+
+    // 3D Transform
+    const turnRad = (state.turn * Math.PI) / 180;
+    const tiltRad = (state.tilt * Math.PI) / 180;
+
+    if (isVsCode) {
+      const winX = 64 * scaleFactor;
+      const winY = 330 * scaleFactor;
+      const winW = 952 * scaleFactor;
+      const winH = 1180 * scaleFactor;
+      const cx = winX + winW / 2;
+      const cy = winY + winH / 2;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(state.zoom, state.zoom);
+      ctx.rotate(tiltRad);
+      ctx.transform(Math.cos(turnRad), Math.sin(turnRad) * 0.1, 0, 0.985, 0, 0);
+      ctx.translate(-winW / 2, -winH / 2);
+
+      // Clip VS Code Window
+      drawRoundedRect(ctx, 0, 0, winW, winH, 28 * scaleFactor);
+      ctx.fillStyle = state.editorBgColor;
+      ctx.shadowColor = 'rgba(0,0,0,0.45)';
+      ctx.shadowBlur = 40 * scaleFactor;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      ctx.lineWidth = 2 * scaleFactor;
+      ctx.strokeStyle = state.borderColor;
+      ctx.stroke();
+
+      ctx.save();
+      drawRoundedRect(ctx, 0, 0, winW, winH, 28 * scaleFactor);
+      ctx.clip();
+
+      // Title bar
+      const titleH = 70 * scaleFactor;
+      ctx.fillStyle = state.chromeBgColor;
+      ctx.fillRect(0, 0, winW, titleH);
+
+      const dotColors = ['#FF5F56', '#FFBD2E', '#27C93F'];
+      dotColors.forEach((col, i) => {
+        ctx.beginPath();
+        ctx.arc(
+          (32 + i * 28) * scaleFactor,
+          titleH / 2,
+          9 * scaleFactor,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fillStyle = col;
+        ctx.fill();
+      });
+
+      ctx.font = `500 ${Math.round(20 * scaleFactor)}px "JetBrains Mono", monospace`;
+      ctx.fillStyle = state.commentColor;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `${project.fileName} — Visual Studio Code`,
+        winW / 2,
+        titleH / 2,
+      );
+      ctx.textAlign = 'left';
+
+      // Tab bar
+      const tabY = titleH;
+      const tabH = 58 * scaleFactor;
+      ctx.fillStyle = state.chromeBgColor;
+      ctx.fillRect(0, tabY, winW, tabH);
+      ctx.fillStyle = state.editorBgColor;
+      ctx.fillRect(0, tabY, 270 * scaleFactor, tabH);
+      ctx.fillStyle = state.statusBarColor;
+      ctx.fillRect(0, tabY, 270 * scaleFactor, 3 * scaleFactor);
+
+      ctx.font = `500 ${Math.round(21 * scaleFactor)}px "JetBrains Mono", monospace`;
+      ctx.fillStyle = state.cursorColor;
+      ctx.fillText(`PY  ${project.fileName}`, 24 * scaleFactor, tabY + tabH / 2);
+
+      // Status bar at bottom
+      const statusH = 46 * scaleFactor;
+      ctx.fillStyle = state.statusBarColor;
+      ctx.fillRect(0, winH - statusH, winW, statusH);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `500 ${Math.round(18 * scaleFactor)}px "JetBrains Mono", monospace`;
+      ctx.fillText('main*  0 Errors', 24 * scaleFactor, winH - statusH / 2);
+      ctx.textAlign = 'right';
+      ctx.fillText(
+        `Ln ${state.activeLineIndex + 1}, Col ${state.activeCol}  Python 3.12`,
+        winW - 24 * scaleFactor,
+        winH - statusH / 2,
+      );
+      ctx.textAlign = 'left';
+
+      // Terminal split if enabled
+      const termH = isTerminal ? 210 * scaleFactor : 0;
+      if (isTerminal) {
+        const termY = winH - statusH - termH;
+        ctx.fillStyle = state.dark > 0.5 ? '#050814' : '#F8FAFC';
+        ctx.fillRect(0, termY, winW, termH);
+        ctx.fillStyle = state.borderColor;
+        ctx.fillRect(0, termY, winW, 1.5);
+        ctx.fillStyle = state.commentColor;
+        ctx.font = `600 ${Math.round(18 * scaleFactor)}px "JetBrains Mono", monospace`;
+        ctx.fillText('TERMINAL', 28 * scaleFactor, termY + 28 * scaleFactor);
+        ctx.fillStyle = state.dark > 0.5 ? '#34D399' : '#0284C7';
+        ctx.font = `500 ${Math.round(20 * scaleFactor)}px "JetBrains Mono", monospace`;
+        ctx.fillText(
+          t >= project.drop
+            ? `[${t.toFixed(1)}s] BASS DROP ACTIVE — dark glow locked`
+            : `[${t.toFixed(1)}s] Listening... drop at ${project.drop.toFixed(1)}s`,
+          28 * scaleFactor,
+          termY + 84 * scaleFactor,
+        );
+      }
+
+      // Clip code area inside window
+      const codeTop = tabY + tabH + 40 * scaleFactor;
+      const codeBottom = winH - statusH - termH;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, tabY + tabH, winW, codeBottom - (tabY + tabH));
+      ctx.clip();
+
+      const lineHeight = project.lineHeight * scaleFactor;
+      const fontSize = project.fontSize * scaleFactor;
+      const scrollY =
+        Math.max(
+          -lineHeight * 3,
+          (1.5 - state.scrollOffset) * lineHeight * 0.45,
+        ) + codeTop;
+      ctx.translate(72 * scaleFactor, scrollY);
+
+      for (const line of state.visibleLines) {
+        const y = line.index * lineHeight + lineHeight * 0.5;
+        ctx.save();
+        ctx.globalAlpha = line.opacity;
+        if (line.blurPx > 0.15) {
+          ctx.filter = `blur(${(line.blurPx * scaleFactor).toFixed(2)}px)`;
+        }
+
+        ctx.font = `500 ${Math.round(23 * scaleFactor)}px "JetBrains Mono", monospace`;
+        ctx.fillStyle = state.commentColor;
+        ctx.fillText(String(line.index + 1), 0, y);
+
+        let cursorX = 64 * scaleFactor;
+        ctx.font = `500 ${Math.round(fontSize)}px "JetBrains Mono", monospace`;
+        for (const tok of line.tokens) {
+          if (!tok.text) continue;
+          ctx.fillStyle = tok.color;
+          if (state.dark > 0.05) {
+            ctx.shadowColor = tok.color;
+            ctx.shadowBlur = project.glowStrength * state.dark * scaleFactor;
+          } else {
+            ctx.shadowBlur = 0;
+          }
+          ctx.fillText(tok.text, cursorX, y);
+          cursorX += ctx.measureText(tok.text).width;
+        }
+
+        if (line.isActive) {
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = state.cursorColor;
+          const ch = fontSize * 1.2;
+          ctx.fillRect(cursorX + 2, y - ch / 2, Math.max(2, 4 * scaleFactor), ch);
+        }
+        ctx.restore();
+      }
+
+      ctx.restore();
+      ctx.restore();
+      ctx.restore();
+    } else {
+      // Minimal Floating 3D fallback
+      const leftPx = 90 * scaleFactor;
+      const topPx = 900 * scaleFactor;
+      const originX = 360 * scaleFactor;
+      const originY = 42 * scaleFactor;
+
+      ctx.save();
+      ctx.translate(leftPx + originX, topPx + originY);
+      ctx.scale(state.zoom, state.zoom);
+      ctx.rotate(tiltRad);
+      ctx.transform(Math.cos(turnRad), Math.sin(turnRad) * 0.14, 0, 0.985, 0, 0);
+      ctx.translate(-originX, -originY);
+
+      const lineHeight = project.lineHeight * scaleFactor;
+      const fontSize = project.fontSize * scaleFactor;
+      ctx.translate(0, -state.scrollOffset * lineHeight);
+
+      ctx.font = `500 ${Math.round(28 * scaleFactor)}px "JetBrains Mono", monospace`;
+      ctx.fillStyle = state.commentColor;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(project.fileName, 0, -90 * scaleFactor);
+
+      for (const line of state.visibleLines) {
+        const y = line.index * lineHeight + lineHeight * 0.5;
+        ctx.save();
+        ctx.globalAlpha = line.opacity;
+        if (line.blurPx > 0.15) {
+          ctx.filter = `blur(${(line.blurPx * scaleFactor).toFixed(2)}px)`;
+        }
+        ctx.font = `500 ${Math.round(24 * scaleFactor)}px "JetBrains Mono", monospace`;
+        ctx.fillStyle = state.commentColor;
+        ctx.fillText(String(line.index + 1), 0, y);
+
+        let cursorX = 80 * scaleFactor;
+        ctx.font = `500 ${Math.round(fontSize)}px "JetBrains Mono", monospace`;
+        for (const tok of line.tokens) {
+          if (!tok.text) continue;
+          ctx.fillStyle = tok.color;
+          if (state.dark > 0.05) {
+            ctx.shadowColor = tok.color;
+            ctx.shadowBlur = project.glowStrength * state.dark * scaleFactor;
+          } else {
+            ctx.shadowBlur = 0;
+          }
+          ctx.fillText(tok.text, cursorX, y);
+          cursorX += ctx.measureText(tok.text).width;
+        }
+        if (line.isActive) {
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = state.cursorColor;
+          const ch = 50 * scaleFactor;
+          ctx.fillRect(cursorX + 2, y - ch / 2, Math.max(2, 4 * scaleFactor), ch);
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // Drop flash overlay
+    if (state.flash > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = state.flash * 0.55;
+      ctx.fillStyle = state.flashColor;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  };
+
+  recorder.start(100);
+  if (audioSource) {
+    audioSource.start(0, 0, project.duration);
+  }
+
+  const startMs = performance.now();
+  await new Promise<void>((resolve, reject) => {
+    const tick = () => {
+      if (signal?.aborted) {
+        reject(new Error('Export cancelled.'));
+        return;
+      }
+      const elapsedSec = (performance.now() - startMs) / 1000;
+      const t = Math.min(project.duration, elapsedSec);
+      drawFrameAt(t);
+      onProgress({
+        progress: Math.min(1, t / project.duration),
+        currentTime: t,
+      });
+
+      if (elapsedSec >= project.duration) {
+        resolve();
+      } else {
+        requestAnimationFrame(tick);
+      }
+    };
+    requestAnimationFrame(tick);
+  }).finally(() => {
+    if (recorder.state !== 'inactive') recorder.stop();
+    if (audioSource) {
+      try {
+        audioSource.stop();
+      } catch {
+        // ignore
+      }
+    }
+    if (audioCtx) audioCtx.close().catch(() => {});
+  });
+
+  return stoppedPromise;
+}
