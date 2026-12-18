@@ -5,7 +5,11 @@ import {
   alignLinesToWhisperWords,
   extractSpokenWords,
 } from './lyricSync.ts';
-import { convertTimedSegmentsToPython } from './lyricConverter.ts';
+import {
+  convertManualLinesToPythonLines,
+  convertTimedSegmentsToPython,
+  parseManualLyricsText,
+} from './lyricConverter.ts';
 import type { CodeLine } from './videoMath.ts';
 
 test('extractSpokenWords strips Python syntax and preserves lyric words', () => {
@@ -113,4 +117,92 @@ test('convertTimedSegmentsToPython splits long Whisper segment using word timest
   assert.equal(out.lines.length, 2);
   assert.equal(out.lines[0].start, 1.0);
   assert.equal(out.lines[1].start, 3.1);
+});
+
+test('manual lyrics convert to poetic Python and align cleanly using raw matchTextOverrides', () => {
+  const raw = '[ar:Test]\n[00:01.50] Maybe it is you\n[00:04.20] Holding on tonight';
+  const parsed = parseManualLyricsText(raw);
+  assert.deepEqual(parsed, ['Maybe it is you', 'Holding on tonight']);
+
+  const converted = convertManualLinesToPythonLines(parsed, 16, 8);
+  assert.equal(converted.lines.length, 2);
+  assert.ok(converted.lines[0].code.startsWith('def '));
+  assert.ok(converted.lines[1].code.includes('return '));
+
+  const synced = alignLinesToWhisperWords(
+    converted.lines,
+    [
+      { word: 'Maybe', start: 2.0, end: 2.4 },
+      { word: 'it', start: 2.45, end: 2.6 },
+      { word: 'is', start: 2.65, end: 2.8 },
+      { word: 'you', start: 2.85, end: 3.2 },
+      { word: 'Holding', start: 5.5, end: 5.9 },
+      { word: 'on', start: 5.95, end: 6.1 },
+      { word: 'tonight', start: 6.15, end: 6.8 },
+    ],
+    [],
+    16,
+    parsed,
+  );
+  assert.ok(synced[0].start >= 1.9 && synced[0].start <= 2.1);
+  assert.ok(synced[1].start >= 5.4 && synced[1].start <= 5.6);
+
+  // Long manual line expands cleanly without dropping trailing words, and stretched pause words trim cleanly
+  const longConv = convertManualLinesToPythonLines(
+    ["I've heard of a love that comes once in a lifetime", "And I'm pretty sure"],
+    16,
+    8,
+  );
+  assert.ok(longConv.matchTexts.length === 3, 'long line should split cleanly into 2 balanced phrases');
+  const stretchedSynced = alignLinesToWhisperWords(
+    longConv.lines.filter((l) => l.code.trim().length > 0),
+    [
+      { word: "I've", start: 1.9, end: 2.6 },
+      { word: 'heard', start: 2.6, end: 3.0 },
+      { word: 'of', start: 3.0, end: 3.2 },
+      { word: 'a', start: 3.2, end: 3.5 },
+      { word: 'love', start: 3.5, end: 3.8 },
+      { word: 'that', start: 3.8, end: 4.1 },
+      { word: 'comes', start: 4.1, end: 4.5 },
+      { word: 'once', start: 4.5, end: 5.0 },
+      { word: 'in', start: 5.0, end: 5.3 },
+      { word: 'a', start: 5.3, end: 5.6 },
+      { word: 'lifetime', start: 5.6, end: 6.4 },
+      { word: 'And', start: 6.4, end: 8.6 },
+      { word: "I'm", start: 8.6, end: 8.8 },
+      { word: 'pretty', start: 8.8, end: 9.2 },
+      { word: 'sure', start: 9.2, end: 9.7 },
+    ],
+    [],
+    16,
+    longConv.matchTexts,
+  );
+  assert.ok(
+    stretchedSynced[2].start >= 8.0,
+    `stretched pause word should start near vocal onset (~8.1s), got ${stretchedSynced[2].start}`,
+  );
+
+  // Held final note (>0.55s) caps typing completion near note attack, and slang/contractions match
+  const heldLines: CodeLine[] = [
+    { id: 'h1', code: '    cause("Im gonna stay")', start: 0, end: 1 },
+  ];
+  const heldSynced = alignLinesToWhisperWords(
+    heldLines,
+    [
+      { word: 'because', start: 2.0, end: 2.3 },
+      { word: 'I', start: 2.3, end: 2.4 },
+      { word: 'am', start: 2.4, end: 2.5 },
+      { word: 'going', start: 2.5, end: 2.8 },
+      { word: 'to', start: 2.8, end: 2.9 },
+      { word: 'stay', start: 2.9, end: 4.5 }, // 1.6s held vibrato note
+    ],
+    [],
+    10,
+    ['cause Im gonna stay'],
+  );
+  assert.ok(heldSynced[0].start >= 1.9 && heldSynced[0].start <= 2.1);
+  assert.ok(
+    heldSynced[0].end <= 3.45,
+    `expected held final note typing to finish near 3.35s instead of dragging to 4.5s, got ${heldSynced[0].end}`,
+  );
 });

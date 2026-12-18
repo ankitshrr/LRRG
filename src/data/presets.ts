@@ -78,6 +78,7 @@ export interface ViralCameraPreset {
   id: string;
   label: string;
   tag: string;
+  mode?: 'choreography' | 'typewriter';
   points: Array<{
     tNorm: number;
     anchorDrop?: boolean;
@@ -89,84 +90,48 @@ export interface ViralCameraPreset {
 
 export const VIRAL_CAMERA_PRESETS: ViralCameraPreset[] = [
   {
-    id: 'cinematic-dolly',
-    label: 'Cinematic Dolly & Tilt',
-    tag: 'Hero 3D',
+    id: 'guide-default',
+    label: 'Guide Default',
+    tag: 'Cinema 3D',
     points: [
-      { tNorm: 0, zoom: 0.82, turn: 10, tilt: 3 },
-      { tNorm: 0.28, zoom: 0.9, turn: 4, tilt: 1.5 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 1.06, turn: -2, tilt: 0 },
-      { tNorm: 0.78, zoom: 0.96, turn: -9, tilt: -2.5 },
-      { tNorm: 1, zoom: 1.02, turn: -5, tilt: -1.5 },
+      { tNorm: 0, zoom: 1.0, turn: -14, tilt: -5 },
+      { tNorm: 0.19, zoom: 1.35, turn: 8, tilt: 3 },
+      { tNorm: 0.375, zoom: 1.05, turn: 14, tilt: 5 },
+      { tNorm: 0.5, anchorDrop: true, zoom: 1.5, turn: -4, tilt: -2 },
+      { tNorm: 0.69, zoom: 1.1, turn: -14, tilt: -5 },
+      { tNorm: 1, zoom: 1.4, turn: 10, tilt: 4 },
     ],
   },
   {
-    id: 'viral-snap-zoom',
-    label: 'Viral TikTok Snap-Zoom',
-    tag: 'Punchy drop',
+    id: 'gentle-drift',
+    label: 'Gentle Drift',
+    tag: 'Smooth drift',
     points: [
-      { tNorm: 0, zoom: 0.86, turn: -9, tilt: -2.5 },
-      { tNorm: 0.3, zoom: 0.8, turn: 8, tilt: 2 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 1.12, turn: -3, tilt: -1 },
-      { tNorm: 0.76, zoom: 0.9, turn: -10, tilt: -2.5 },
-      { tNorm: 1, zoom: 0.98, turn: 6, tilt: 2 },
+      { tNorm: 0, zoom: 1.02, turn: -8, tilt: -2 },
+      { tNorm: 0.35, zoom: 1.16, turn: 6, tilt: 2 },
+      { tNorm: 0.5, anchorDrop: true, zoom: 1.28, turn: -4, tilt: -1 },
+      { tNorm: 1, zoom: 1.12, turn: 8, tilt: 2 },
     ],
   },
   {
-    id: 'whip-pan-drop',
-    label: 'Beat Drop Whip-Pan',
-    tag: '3D swing',
+    id: 'punchy-drop',
+    label: 'Punchy Drop',
+    tag: 'Dynamic drop',
     points: [
-      { tNorm: 0, zoom: 0.84, turn: -12, tilt: -3 },
-      { tNorm: 0.32, zoom: 0.88, turn: -8, tilt: -2 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 1.04, turn: 11, tilt: 3 },
-      { tNorm: 0.76, zoom: 0.92, turn: 3, tilt: 1 },
-      { tNorm: 1, zoom: 0.96, turn: -7, tilt: -2 },
-    ],
-  },
-  {
-    id: 'classic-3d-orbit',
-    label: 'Classic 3D Orbit',
-    tag: 'Balanced',
-    points: [
-      { tNorm: 0, zoom: 0.85, turn: -10, tilt: -3 },
-      { tNorm: 0.25, zoom: 0.94, turn: 5, tilt: 2 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 1.04, turn: -2, tilt: -1 },
-      { tNorm: 0.76, zoom: 0.88, turn: -9, tilt: -2.5 },
-      { tNorm: 1, zoom: 0.96, turn: 7, tilt: 2 },
-    ],
-  },
-  {
-    id: 'floating-depth',
-    label: 'Floating Depth Glide',
-    tag: 'Wide 3D',
-    points: [
-      { tNorm: 0, zoom: 0.8, turn: -10, tilt: -2 },
-      { tNorm: 0.28, zoom: 0.87, turn: -4, tilt: -1 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 0.98, turn: 6, tilt: 2 },
-      { tNorm: 0.78, zoom: 0.85, turn: 9, tilt: 2 },
-      { tNorm: 1, zoom: 0.92, turn: -5, tilt: -1 },
-    ],
-  },
-  {
-    id: 'gentle-orbit',
-    label: 'Gentle Reading Drift',
-    tag: 'Ultra legible',
-    points: [
-      { tNorm: 0, zoom: 0.86, turn: -5, tilt: -1 },
-      { tNorm: 0.3, zoom: 0.9, turn: 3, tilt: 1 },
-      { tNorm: 0.5, anchorDrop: true, zoom: 0.96, turn: -2, tilt: 0 },
-      { tNorm: 0.78, zoom: 0.88, turn: 4, tilt: 1 },
-      { tNorm: 1, zoom: 0.92, turn: -3, tilt: -1 },
+      { tNorm: 0, zoom: 1.15, turn: -16, tilt: -6 },
+      { tNorm: 0.406, zoom: 0.95, turn: 12, tilt: 5 },
+      { tNorm: 0.5, anchorDrop: true, zoom: 1.62, turn: 0, tilt: 0 },
+      { tNorm: 0.656, zoom: 1.1, turn: -15, tilt: -5 },
+      { tNorm: 1, zoom: 1.45, turn: 14, tilt: 6 },
     ],
   },
 ];
 
 export const DEFAULT_CAMERA_FOR_TEMPLATE: Record<StageTemplateId, string> = {
-  'floating-3d': 'floating-depth',
-  'vscode-window': 'cinematic-dolly',
-  'vscode-terminal': 'gentle-orbit',
-  'vscode-glass': 'classic-3d-orbit',
+  'floating-3d': 'guide-default',
+  'vscode-window': 'guide-default',
+  'vscode-terminal': 'gentle-drift',
+  'vscode-glass': 'guide-default',
 };
 
 export const SONG_PRESETS: SongPreset[] = [
@@ -337,7 +302,7 @@ export const PROMPT_LIBRARY: PromptCardItem[] = [
     id: 'main-prompt',
     title: 'First Remotion VS Code prompt',
     prompt:
-      'Make a vertical 1080x1920 video at 60 fps with Remotion. Style it like a 3D tilted VS Code window with JetBrains Mono font. Light theme before the drop, then switch to dark deep-blue and purple with glowing code right on the bass drop. Smooth camera motion with no jump cuts and no shaking.',
+      'Make a vertical 1080x1920 video at 60 fps with Remotion. Style it like a 3D tilted VS Code window with Fira Code font. Light theme before the drop, then switch to dark deep-blue and purple with glowing code right on the bass drop. Smooth camera motion with no jump cuts and no shaking.',
   },
   {
     id: 'fix-timing',

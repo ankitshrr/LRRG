@@ -147,3 +147,21 @@ test('buildZipArchive builds a valid PKZIP archive with expected signatures', ()
   assert.equal(zip[eocdOffset + 2], 0x05);
   assert.equal(zip[eocdOffset + 3], 0x06);
 });
+
+test('computeFrameState typewriter mode pans camera from left to right as line types', () => {
+  const twProject: VideoProject = {
+    ...SAMPLE_PROJECT,
+    cameraMode: 'typewriter',
+    lines: [
+      { id: '1', code: '    rain = "falling on my window"', start: 1.0, end: 3.0 },
+    ],
+  };
+
+  const atStart = computeFrameState(1.0, twProject);
+  const atEnd = computeFrameState(3.0, twProject);
+  // As typing advances left -> right, camera pans left (panX decreases) and turns left-to-right
+  assert.ok(atStart.panX > atEnd.panX, `expected panX ${atStart.panX} > ${atEnd.panX}`);
+  assert.ok(atStart.turn > atEnd.turn, `expected turn ${atStart.turn} > ${atEnd.turn}`);
+  // Line slides smoothly down into place over first 0.28s
+  assert.ok(atStart.visibleLines[0].offsetY < 0 && atEnd.visibleLines[0].offsetY === 0);
+});

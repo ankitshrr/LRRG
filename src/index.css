@@ -15,8 +15,8 @@
   code,
   pre,
   .font-mono {
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-    font-variant-ligatures: none;
+    font-family: "Fira Code", ui-monospace, SFMono-Regular, monospace;
+    font-variant-ligatures: contextual;
   }
 }
 

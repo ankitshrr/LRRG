@@ -356,7 +356,21 @@ export function encodeAudioClipToWavBase64(
     if (abs > peak) peak = abs;
   }
 
-  const gain = peak > 0.02 ? Math.min(4, 0.9 / peak) : 1;
+  // Gentle per-0.5s envelope leveling so quiet opening vocals stay loud enough for Whisper
+  const winSamples = Math.floor(targetRate * 0.5);
+  const numWins = Math.max(1, Math.ceil(outLength / winSamples));
+  const winGains = new Float32Array(numWins);
+  const globalGain = peak > 0.02 ? Math.min(4, 0.9 / peak) : 1;
+  for (let w = 0; w < numWins; w++) {
+    const ws = w * winSamples;
+    const we = Math.min(outLength, ws + winSamples);
+    let wPeak = 0.0001;
+    for (let i = ws; i < we; i++) {
+      const a = Math.abs(monoOut[i]);
+      if (a > wPeak) wPeak = a;
+    }
+    winGains[w] = wPeak > 0.015 ? Math.min(5.5, Math.max(globalGain, 0.72 / wPeak)) : globalGain;
+  }
 
   const dataBytes = outLength * 2;
   const wavBuffer = new ArrayBuffer(44 + dataBytes);
@@ -383,7 +397,11 @@ export function encodeAudioClipToWavBase64(
   view.setUint32(40, dataBytes, true);
 
   for (let i = 0; i < outLength; i++) {
-    const sample = Math.max(-1, Math.min(1, monoOut[i] * gain));
+    const wPos = i / winSamples;
+    const w0 = Math.min(numWins - 1, Math.floor(wPos));
+    const w1 = Math.min(numWins - 1, w0 + 1);
+    const localGain = winGains[w0] + (winGains[w1] - winGains[w0]) * (wPos - w0);
+    const sample = Math.max(-1, Math.min(1, monoOut[i] * localGain));
     view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
   }
 

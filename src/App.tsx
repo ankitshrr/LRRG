@@ -21,6 +21,10 @@ import {
 } from './engine/audioEngine';
 import { alignLinesToVocalEnergy } from './engine/lyricSync';
 import {
+  convertManualLinesToPythonLines,
+  parseManualLyricsText,
+} from './engine/lyricConverter';
+import {
   scaleCameraPreset,
   type CodeLine,
   type VideoProject,
@@ -39,6 +43,7 @@ function presetToProject(preset: SongPreset): VideoProject {
     mood: preset.mood,
     stageTemplate: preset.stageTemplate,
     backdropStyle: preset.backdropStyle,
+    cameraMode: 'choreography',
     lines: preset.lines.map((l) => ({ ...l })),
     camera: preset.camera.map((k) => ({ ...k })),
   };
@@ -50,7 +55,10 @@ function loadSavedProject(): VideoProject {
     if (raw) {
       const parsed = JSON.parse(raw) as VideoProject;
       if (parsed && Array.isArray(parsed.lines) && Array.isArray(parsed.camera)) {
-        return parsed;
+        return {
+          ...parsed,
+          cameraMode: 'choreography',
+        };
       }
     }
   } catch {
@@ -193,6 +201,7 @@ export default function App() {
       setIsAutoSyncing(true);
       try {
         const wavBase64 = encodeAudioClipToWavBase64(buf, offset, duration);
+        const clipAnalysis = analyzeAudioBuffer(buf, 160, offset, duration);
         const res = await fetch('/api/sync-lyrics', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -201,6 +210,7 @@ export default function App() {
             audioBase64: wavBase64,
             duration,
             drop,
+            vocalCurve: clipAnalysis.vocalCurve,
           }),
         });
         if (ctrl.signal.aborted) return;
@@ -215,6 +225,12 @@ export default function App() {
           }));
           showNotice(`Detected & synced ${data.lines.length} lines for ${label}`);
           return;
+        }
+        if (res.ok && isJson) {
+          setProject((prev) => ({
+            ...prev,
+            lines: [],
+          }));
         }
         showNotice(
           res.status === 404 || !isJson
@@ -339,13 +355,14 @@ export default function App() {
 
       const tick = () => {
         const wallElapsed = ((performance.now() - playStartWallTimeRef.current) / 1000) * rate;
-        const ctxElapsed = (ctx.currentTime - playStartCtxTimeRef.current) * rate;
+        const outputLatency = Math.min(0.12, Math.max(0, (ctx.outputLatency || 0) * rate));
+        const ctxElapsed = Math.max(0, (ctx.currentTime - playStartCtxTimeRef.current) * rate - outputLatency);
         const elapsed =
           ctx.state === 'running' && ctxElapsed > 0.01
             ? ctxElapsed
             : wallElapsed > 0.12
-              ? wallElapsed
-              : Math.max(0, ctxElapsed);
+              ? Math.max(0, wallElapsed - outputLatency)
+              : ctxElapsed;
         const nextT = playStartOffsetRef.current + elapsed;
         if (nextT >= projectRef.current.duration) {
           stopAudioSource();
@@ -648,6 +665,8 @@ export default function App() {
 
       try {
         const wavBase64 = encodeAudioClipToWavBase64(buf, activeOffset, cur.duration);
+        const clipAnalysis =
+          analysis ?? analyzeAudioBuffer(buf, 160, activeOffset, cur.duration);
         const res = await fetch('/api/sync-lyrics', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -657,6 +676,7 @@ export default function App() {
             duration: cur.duration,
             drop: cur.drop,
             lines: linesToSync,
+            vocalCurve: clipAnalysis.vocalCurve,
           }),
         });
         if (ctrl.signal.aborted) return false;
@@ -743,6 +763,126 @@ export default function App() {
         }
         showNotice('Auto-sync failed. Try Tap Sync for manual timing.');
         return false;
+      } finally {
+        if (syncAbortRef.current === ctrl) {
+          setIsAutoSyncing(false);
+        }
+      }
+    },
+    [analysis, showNotice],
+  );
+
+  const handleSyncManualLyrics = useCallback(
+    async (manualLyrics: string): Promise<boolean> => {
+      const parsed = parseManualLyricsText(manualLyrics);
+      if (parsed.length === 0) {
+        showNotice('Paste at least one lyric line to convert and sync.');
+        return false;
+      }
+
+      const cur = projectRef.current;
+      const localConverted = convertManualLinesToPythonLines(parsed, cur.duration, cur.drop);
+      const buf = audioBufferRef.current;
+
+      if (!buf) {
+        setProject((prev) => ({
+          ...prev,
+          fileName: localConverted.fileName,
+          lines: localConverted.lines,
+        }));
+        showNotice(`Converted ${localConverted.lines.length} manual lines to Python`);
+        return true;
+      }
+
+      syncAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      syncAbortRef.current = ctrl;
+      setIsAutoSyncing(true);
+      const activeOffset = clipOffsetRef.current;
+      lastSyncedWindowRef.current = {
+        buffer: buf,
+        offset: activeOffset,
+        duration: cur.duration,
+      };
+
+      try {
+        const wavBase64 = encodeAudioClipToWavBase64(buf, activeOffset, cur.duration);
+        const clipAnalysis =
+          analysis ?? analyzeAudioBuffer(buf, 160, activeOffset, cur.duration);
+        const res = await fetch('/api/sync-lyrics', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            audioBase64: wavBase64,
+            duration: cur.duration,
+            drop: cur.drop,
+            manualLyrics,
+            vocalCurve: clipAnalysis.vocalCurve,
+          }),
+        });
+        if (ctrl.signal.aborted) return false;
+
+        const isJson = res.headers.get('content-type')?.includes('application/json');
+        const data = isJson
+          ? ((await res.json().catch(() => ({}))) as {
+              lines?: CodeLine[];
+              fileName?: string;
+            })
+          : {};
+
+        if (res.ok && isJson && Array.isArray(data.lines) && data.lines.length > 0) {
+          setProject((prev) => ({
+            ...prev,
+            fileName: data.fileName ?? localConverted.fileName,
+            lines: data.lines!,
+          }));
+          currentTimeRef.current = 0;
+          setCurrentTime(0);
+          showNotice(`Converted ${data.lines.length} manual lines to Python & synced to song`);
+          return true;
+        }
+
+        const apiMissing = res.status === 404 || !isJson;
+        if (apiMissing) {
+          setApiOutdated(true);
+        }
+        const fallbackLines = alignLinesToVocalEnergy(
+          localConverted.lines,
+          clipAnalysis.vocalCurve,
+          cur.duration,
+        );
+        setProject((prev) => ({
+          ...prev,
+          fileName: localConverted.fileName,
+          lines: fallbackLines,
+        }));
+        currentTimeRef.current = 0;
+        setCurrentTime(0);
+        showNotice(
+          apiMissing
+            ? 'Restart "npm run dev" for word-accurate AI sync — aligned to vocal energy for now'
+            : 'Converted manual lyrics to Python & aligned to vocal energy',
+        );
+        return true;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return false;
+        const localAnalysis =
+          analysis ?? analyzeAudioBuffer(buf, 160, activeOffset, cur.duration);
+        const fallbackLines = alignLinesToVocalEnergy(
+          localConverted.lines,
+          localAnalysis.vocalCurve,
+          cur.duration,
+        );
+        setProject((prev) => ({
+          ...prev,
+          fileName: localConverted.fileName,
+          lines: fallbackLines,
+        }));
+        currentTimeRef.current = 0;
+        setCurrentTime(0);
+        showNotice(`Converted manual lyrics to Python & aligned to vocal energy`);
+        return true;
       } finally {
         if (syncAbortRef.current === ctrl) {
           setIsAutoSyncing(false);
@@ -865,6 +1005,7 @@ export default function App() {
                 onRecordTap={handleRecordTap}
                 onAutoSyncLyrics={() => void handleAutoSyncLyrics()}
                 onTranscribeLyrics={() => void handleAutoSyncLyrics({ transcribeOnly: true })}
+                onSyncManualLyrics={handleSyncManualLyrics}
                 onSelectPreset={(preset) => {
                   lastSyncedWindowRef.current = {
                     buffer: audioBufferRef.current,

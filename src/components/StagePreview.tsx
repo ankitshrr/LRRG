@@ -55,8 +55,14 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
   const isVsCode = project.stageTemplate !== 'floating-3d';
   const isGlass = project.stageTemplate === 'vscode-glass';
   const isTerminal = project.stageTemplate === 'vscode-terminal';
+  const isTypewriter = project.cameraMode === 'typewriter';
+  const caretPulse = isTypewriter ? 0.55 + 0.45 * Math.abs(Math.sin(currentTime * 7.5)) : 1;
   const anchorRow = isTerminal ? 2.5 : 3.5;
   const vsCodeScrollY = Math.min(0, (anchorRow - frame.scrollOffset) * project.lineHeight);
+  const dynamicZoom = frame.zoom + frame.flash * 0.06;
+  const dynamicPitch = 11 - (frame.zoom - 0.85) * 16;
+  const panX = frame.panX;
+  const panY = frame.panY;
 
   // Subtle deterministic equalizer bars when in terminal split mode
   const eqBars = [0, 1, 2, 3, 4, 5, 6, 7].map((idx) => {
@@ -190,8 +196,9 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
               transform: `scale(${scale})`,
               transformOrigin: 'top left',
               backgroundColor: frame.backgroundColor,
-              fontFamily: '"JetBrains Mono", monospace',
+              fontFamily: '"Fira Code", monospace',
               fontWeight: 500,
+              fontVariantLigatures: 'contextual',
               position: 'relative',
               overflow: 'hidden',
             }}
@@ -203,7 +210,7 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
               style={{
                 position: 'absolute',
                 inset: 0,
-                perspective: 1200,
+                perspective: 960,
               }}
             >
               {isVsCode ? (
@@ -232,10 +239,11 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                       : '0 32px 80px rgba(15, 23, 42, 0.16)',
                     transformOrigin: '444px 570px',
                     transform: [
-                      `scale(${frame.zoom.toFixed(3)})`,
-                      'rotateX(7deg)',
-                      `rotateY(${frame.turn}deg)`,
-                      `rotateZ(${frame.tilt}deg)`,
+                      `translate3d(${panX.toFixed(1)}px, ${panY.toFixed(1)}px, 0)`,
+                      `scale(${dynamicZoom.toFixed(3)})`,
+                      `rotateX(${dynamicPitch.toFixed(2)}deg)`,
+                      `rotateY(${frame.turn.toFixed(2)}deg)`,
+                      `rotateZ(${frame.tilt.toFixed(2)}deg)`,
                     ].join(' '),
                   }}
                 >
@@ -427,6 +435,10 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                               whiteSpace: 'pre',
                               fontSize: project.fontSize,
                               opacity: line.opacity,
+                              transform:
+                                Math.abs(line.offsetY) > 0.1
+                                  ? `translateY(${line.offsetY.toFixed(1)}px)`
+                                  : 'none',
                               filter:
                                 line.blurPx > 0.1
                                   ? `blur(${line.blurPx.toFixed(2)}px)`
@@ -454,26 +466,52 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                             >
                               {line.index + 1}
                             </span>
-                            {line.tokens.map((tok, j) => (
-                              <span
-                                key={j}
-                                style={{
-                                  color: tok.color,
-                                  textShadow:
-                                    frame.dark > 0.01
-                                      ? `0 0 ${project.glowStrength * frame.dark}px ${tok.color}`
-                                      : 'none',
-                                }}
-                              >
-                                {tok.text}
-                              </span>
-                            ))}
+                            {line.tokens.map((tok, j) => {
+                              const isLastTok =
+                                isTypewriter &&
+                                line.isActive &&
+                                j === line.tokens.length - 1 &&
+                                tok.text.length > 0;
+                              const headText = isLastTok ? tok.text.slice(0, -1) : tok.text;
+                              const tailChar = isLastTok ? tok.text.slice(-1) : '';
+                              return (
+                                <span
+                                  key={j}
+                                  style={{
+                                    color: tok.color,
+                                    textShadow:
+                                      frame.dark > 0.01
+                                        ? `0 0 ${project.glowStrength * frame.dark}px ${tok.color}`
+                                        : 'none',
+                                  }}
+                                >
+                                  {headText}
+                                  {tailChar && (
+                                    <span
+                                      style={{
+                                        color: '#FFFFFF',
+                                        textShadow: `0 0 14px ${frame.accentGlowColor}`,
+                                      }}
+                                    >
+                                      {tailChar}
+                                    </span>
+                                  )}
+                                </span>
+                              );
+                            })}
                             {line.isActive && (
                               <span
                                 style={{
-                                  width: 4,
+                                  width: isTypewriter ? 14 : 4,
                                   height: Math.round(project.fontSize * 1.2),
-                                  background: frame.cursorColor,
+                                  borderRadius: isTypewriter ? 3 : 0,
+                                  background: isTypewriter
+                                    ? frame.accentGlowColor
+                                    : frame.cursorColor,
+                                  opacity: caretPulse,
+                                  boxShadow: isTypewriter
+                                    ? `0 0 14px ${frame.accentGlowColor}`
+                                    : 'none',
                                   display: 'inline-block',
                                   marginLeft: 3,
                                 }}
@@ -598,10 +636,11 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                     width: 940,
                     transformOrigin: '420px 60px',
                     transform: [
-                      `scale(${frame.zoom})`,
-                      'rotateX(10deg)',
-                      `rotateY(${frame.turn}deg)`,
-                      `rotateZ(${frame.tilt}deg)`,
+                      `translate3d(${panX.toFixed(1)}px, ${panY.toFixed(1)}px, 0)`,
+                      `scale(${dynamicZoom.toFixed(3)})`,
+                      `rotateX(${(dynamicPitch + 2).toFixed(2)}deg)`,
+                      `rotateY(${frame.turn.toFixed(2)}deg)`,
+                      `rotateZ(${frame.tilt.toFixed(2)}deg)`,
                     ].join(' '),
                   }}
                 >
@@ -669,6 +708,10 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                           whiteSpace: 'pre',
                           fontSize: project.fontSize,
                           opacity: line.opacity,
+                          transform:
+                            Math.abs(line.offsetY) > 0.1
+                              ? `translateY(${line.offsetY.toFixed(1)}px)`
+                              : 'none',
                           filter:
                             line.blurPx > 0.1
                               ? `blur(${line.blurPx.toFixed(2)}px)`
@@ -701,32 +744,53 @@ export const StagePreview: React.FC<StagePreviewProps> = ({
                         >
                           {line.index + 1}
                         </span>
-                        {line.tokens.map((tok, j) => (
-                          <span
-                            key={j}
-                            style={{
-                              color: tok.color,
-                              textShadow:
-                                frame.dark > 0.01
-                                  ? `0 0 ${(project.glowStrength * (line.isActive ? 1.25 : 0.85)) * frame.dark}px ${tok.color}`
-                                  : 'none',
-                            }}
-                          >
-                            {tok.text}
-                          </span>
-                        ))}
+                        {line.tokens.map((tok, j) => {
+                          const isLastTok =
+                            isTypewriter &&
+                            line.isActive &&
+                            j === line.tokens.length - 1 &&
+                            tok.text.length > 0;
+                          const headText = isLastTok ? tok.text.slice(0, -1) : tok.text;
+                          const tailChar = isLastTok ? tok.text.slice(-1) : '';
+                          return (
+                            <span
+                              key={j}
+                              style={{
+                                color: tok.color,
+                                textShadow:
+                                  frame.dark > 0.01
+                                    ? `0 0 ${(project.glowStrength * (line.isActive ? 1.25 : 0.85)) * frame.dark}px ${tok.color}`
+                                    : 'none',
+                              }}
+                            >
+                              {headText}
+                              {tailChar && (
+                                <span
+                                  style={{
+                                    color: '#FFFFFF',
+                                    textShadow: `0 0 14px ${frame.accentGlowColor}`,
+                                  }}
+                                >
+                                  {tailChar}
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })}
                         {line.isActive && (
                           <span
                             style={{
-                              width: 4,
+                              width: isTypewriter ? 14 : 4,
                               height: Math.round(project.fontSize * 1.18),
-                              borderRadius: 2,
-                              background: isPostDrop
+                              borderRadius: isTypewriter ? 3 : 2,
+                              background: isTypewriter || isPostDrop
                                 ? frame.accentGlowColor
                                 : frame.cursorColor,
-                              boxShadow: isPostDrop
-                                ? `0 0 12px ${frame.accentGlowColor}`
-                                : 'none',
+                              opacity: caretPulse,
+                              boxShadow:
+                                isTypewriter || isPostDrop
+                                  ? `0 0 14px ${frame.accentGlowColor}`
+                                  : 'none',
                               display: 'inline-block',
                               marginLeft: 3,
                             }}

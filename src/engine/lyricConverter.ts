@@ -7,6 +7,110 @@ export interface ConvertedOption {
   lines: CodeLine[];
 }
 
+export function parseManualLyricsText(raw: string): string[] {
+  return raw
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^\[(?:ar|ti|al|by|offset|length):.*\]$/i, '')
+        .replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, '')
+        .trim(),
+    )
+    .filter((line) => line.length > 0);
+}
+
+/**
+ * Splits a long plain lyric line into balanced <= ~28-char sung sub-phrases
+ * so no lyrics are chopped or dropped when formatting as Python code.
+ */
+export function splitBalancedLyricLine(raw: string, maxChars = 28): string[] {
+  const clean = raw.trim();
+  if (!clean) return [];
+  // Keep already-formatted Python lines untouched
+  if (/^(def |if |elif |else:|while |for |return |#)/.test(clean) || /^[a-z0-9_]+\s*=\s*["']/i.test(clean)) {
+    return [clean];
+  }
+  if (clean.length <= maxChars) return [clean];
+
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length <= 2) return [clean];
+
+  const numParts = Math.max(2, Math.ceil(clean.length / maxChars));
+  const targetChars = Math.ceil(clean.length / numParts);
+  const parts: string[] = [];
+  let buf: string[] = [];
+
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const remaining = words.length - i;
+    const candidate = [...buf, w].join(' ');
+    const wouldLeaveTinyTail = remaining === 2 && candidate.length <= maxChars + 4;
+    if (
+      buf.length >= 2 &&
+      !wouldLeaveTinyTail &&
+      (candidate.length > maxChars || (buf.join(' ').length >= targetChars && remaining >= 2))
+    ) {
+      parts.push(buf.join(' '));
+      buf = [w];
+    } else {
+      buf.push(w);
+    }
+  }
+  if (buf.length > 0) parts.push(buf.join(' '));
+  return parts;
+}
+
+export function convertManualLinesToPythonLines(
+  rawLines: string[],
+  duration: number,
+  drop: number,
+): { fileName: string; lines: CodeLine[]; matchTexts: string[] } {
+  const expanded = rawLines.flatMap((l) => splitBalancedLyricLine(l));
+  const cleanRaw = expanded.map((l) => l.trim()).filter(Boolean);
+  if (cleanRaw.length === 0) {
+    return { fileName: 'song_lyrics.py', lines: [], matchTexts: [] };
+  }
+  const baseName = sanitizeIdentifier(cleanRaw[0], 'song_lyrics') + '.py';
+  const total = cleanRaw.length;
+  const usableDuration = Math.max(4, duration - 0.6);
+  const weights = cleanRaw.map((l) => Math.max(6, l.length));
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+
+  const lines: CodeLine[] = [];
+  let cursor = 0;
+  let prevStart = 0;
+  cleanRaw.forEach((raw, idx) => {
+    const slice = (weights[idx] / totalWeight) * usableDuration;
+    const start = Number(cursor.toFixed(2));
+    const end = Number(Math.min(duration - 0.1, start + Math.max(0.35, slice * 0.85)).toFixed(2));
+    const isAlreadyPy =
+      /^(def |if |elif |else:|while |for |return |#)/.test(raw) ||
+      /^[a-z0-9_]+\s*=\s*["']/i.test(raw);
+    const code = isAlreadyPy ? raw.slice(0, 35) : transformPhrase(raw, idx, total, 'expressive');
+
+    if (idx > 0 && start >= drop && prevStart < drop && lines[lines.length - 1]?.code !== '') {
+      const gapT = Number(Math.max(0, start - 0.1).toFixed(2));
+      lines.push({
+        id: `manual-gap-${idx}`,
+        code: '',
+        start: gapT,
+        end: gapT,
+      });
+    }
+
+    lines.push({
+      id: `manual-${idx}`,
+      code,
+      start,
+      end: Math.max(start + 0.25, end),
+    });
+    prevStart = start;
+    cursor += slice;
+  });
+
+  return { fileName: baseName, lines, matchTexts: cleanRaw };
+}
+
 function sanitizeIdentifier(raw: string, fallback = 'feeling'): string {
   const cleaned = raw
     .toLowerCase()
@@ -139,12 +243,19 @@ export function buildTimedPhrases(
       if (buf.length === 0) return;
       const text = buf.map((w) => w.word.trim()).join(' ').trim();
       if (text) {
+        const firstW = buf[0];
+        const lastW = buf[buf.length - 1];
+        // Cap held final vowel/vibrato (> 0.55s) so typing finishes right as the final word is sung
+        const rawEnd =
+          lastW.end - lastW.start > 0.55
+            ? Math.min(lastW.end, lastW.start + 0.45)
+            : lastW.end;
         phrases.push({
           text,
-          start: Math.max(0, Number(buf[0].start.toFixed(2))),
+          start: Math.max(0, Number(firstW.start.toFixed(2))),
           end: Math.min(
             duration,
-            Math.max(buf[0].start + 0.28, Number(buf[buf.length - 1].end.toFixed(2))),
+            Math.max(firstW.start + 0.28, Number(rawEnd.toFixed(2))),
           ),
         });
       }
@@ -252,13 +363,12 @@ export function buildTimedPhrases(
   return clean;
 }
 
-export function convertTimedSegmentsToPython(
-  segments: Array<{ text: string; start: number; end: number }>,
+export function convertTimedPhrasesToPython(
+  phrases: TimedPhrase[],
   duration: number,
   drop: number,
-  words?: Array<{ word: string; start: number; end: number }>,
 ): { fileName: string; lines: CodeLine[] } {
-  const clean = buildTimedPhrases(segments, words, duration, drop);
+  const clean = phrases.filter((s) => s.start < duration && s.text.trim().length > 0);
   if (clean.length === 0) {
     return { fileName: 'song_lyrics.py', lines: [] };
   }
@@ -291,6 +401,16 @@ export function convertTimedSegmentsToPython(
   });
 
   return { fileName, lines };
+}
+
+export function convertTimedSegmentsToPython(
+  segments: Array<{ text: string; start: number; end: number }>,
+  duration: number,
+  drop: number,
+  words?: Array<{ word: string; start: number; end: number }>,
+): { fileName: string; lines: CodeLine[] } {
+  const clean = buildTimedPhrases(segments, words, duration, drop);
+  return convertTimedPhrasesToPython(clean, duration, drop);
 }
 
 /**

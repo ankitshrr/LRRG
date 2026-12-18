@@ -65,7 +65,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
     ctx.lineWidth = 1;
     ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
-    ctx.font = '500 10px "JetBrains Mono", monospace';
+    ctx.font = '500 10px "Fira Code", monospace';
     for (let s = 0; s <= Math.floor(dur); s++) {
       const x = Math.round(timeToX(s)) + 0.5;
       ctx.beginPath();
@@ -157,7 +157,7 @@ export const TimelineDock: React.FC<TimelineDockProps> = ({
     ctx.setLineDash([]);
 
     ctx.fillStyle = '#F59E0B';
-    ctx.font = '600 10px "JetBrains Mono", monospace';
+    ctx.font = '600 10px "Fira Code", monospace';
     const dropLabel = `DROP ${project.drop.toFixed(1)}s`;
     const labelX = Math.min(width - 68, Math.max(4, dropX + 5));
     ctx.fillText(dropLabel, labelX, 12);

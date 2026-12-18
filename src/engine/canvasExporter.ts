@@ -126,6 +126,9 @@ export async function exportVideoToWebm(
     // 3D Transform
     const turnRad = (state.turn * Math.PI) / 180;
     const tiltRad = (state.tilt * Math.PI) / 180;
+    const animZoom = state.zoom + state.flash * 0.06;
+    const panX = state.panX * scaleFactor;
+    const panY = state.panY * scaleFactor;
 
     if (isVsCode) {
       const winX = 64 * scaleFactor;
@@ -136,10 +139,10 @@ export async function exportVideoToWebm(
       const cy = winY + winH / 2;
 
       ctx.save();
-      ctx.translate(cx, cy);
-      ctx.scale(state.zoom, state.zoom);
+      ctx.translate(cx + panX, cy + panY);
+      ctx.scale(animZoom, animZoom);
       ctx.rotate(tiltRad);
-      ctx.transform(Math.cos(turnRad), Math.sin(turnRad) * 0.1, 0, 0.985, 0, 0);
+      ctx.transform(Math.cos(turnRad), Math.sin(turnRad) * 0.14, 0, 0.98, 0, 0);
       ctx.translate(-winW / 2, -winH / 2);
 
       // Clip VS Code Window
@@ -177,7 +180,7 @@ export async function exportVideoToWebm(
         ctx.fill();
       });
 
-      ctx.font = `500 ${Math.round(20 * scaleFactor)}px "JetBrains Mono", monospace`;
+      ctx.font = `500 ${Math.round(20 * scaleFactor)}px "Fira Code", monospace`;
       ctx.fillStyle = state.commentColor;
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'center';
@@ -198,7 +201,7 @@ export async function exportVideoToWebm(
       ctx.fillStyle = state.statusBarColor;
       ctx.fillRect(0, tabY, 270 * scaleFactor, 3 * scaleFactor);
 
-      ctx.font = `500 ${Math.round(21 * scaleFactor)}px "JetBrains Mono", monospace`;
+      ctx.font = `500 ${Math.round(21 * scaleFactor)}px "Fira Code", monospace`;
       ctx.fillStyle = state.cursorColor;
       ctx.fillText(`PY  ${project.fileName}`, 24 * scaleFactor, tabY + tabH / 2);
 
@@ -207,7 +210,7 @@ export async function exportVideoToWebm(
       ctx.fillStyle = state.statusBarColor;
       ctx.fillRect(0, winH - statusH, winW, statusH);
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = `500 ${Math.round(18 * scaleFactor)}px "JetBrains Mono", monospace`;
+      ctx.font = `500 ${Math.round(18 * scaleFactor)}px "Fira Code", monospace`;
       ctx.fillText('main*  0 Errors', 24 * scaleFactor, winH - statusH / 2);
       ctx.textAlign = 'right';
       ctx.fillText(
@@ -226,10 +229,10 @@ export async function exportVideoToWebm(
         ctx.fillStyle = state.borderColor;
         ctx.fillRect(0, termY, winW, 1.5);
         ctx.fillStyle = state.commentColor;
-        ctx.font = `600 ${Math.round(18 * scaleFactor)}px "JetBrains Mono", monospace`;
+        ctx.font = `600 ${Math.round(18 * scaleFactor)}px "Fira Code", monospace`;
         ctx.fillText('TERMINAL', 28 * scaleFactor, termY + 28 * scaleFactor);
         ctx.fillStyle = state.dark > 0.5 ? '#34D399' : '#4EC9B0';
-        ctx.font = `500 ${Math.round(20 * scaleFactor)}px "JetBrains Mono", monospace`;
+        ctx.font = `500 ${Math.round(20 * scaleFactor)}px "Fira Code", monospace`;
         ctx.fillText(
           t >= project.drop
             ? `[${t.toFixed(1)}s] BASS DROP ACTIVE — dark glow locked`
@@ -254,19 +257,19 @@ export async function exportVideoToWebm(
       ctx.translate(72 * scaleFactor, scrollY);
 
       for (const line of state.visibleLines) {
-        const y = line.index * lineHeight + lineHeight * 0.5;
+        const y = (line.index * lineHeight) + lineHeight * 0.5 + line.offsetY * scaleFactor;
         ctx.save();
         ctx.globalAlpha = line.opacity;
         if (line.blurPx > 0.15) {
           ctx.filter = `blur(${(line.blurPx * scaleFactor).toFixed(2)}px)`;
         }
 
-        ctx.font = `500 ${Math.round(23 * scaleFactor)}px "JetBrains Mono", monospace`;
+        ctx.font = `500 ${Math.round(23 * scaleFactor)}px "Fira Code", monospace`;
         ctx.fillStyle = state.commentColor;
         ctx.fillText(String(line.index + 1), 0, y);
 
         let cursorX = 64 * scaleFactor;
-        ctx.font = `500 ${Math.round(fontSize)}px "JetBrains Mono", monospace`;
+        ctx.font = `500 ${Math.round(fontSize)}px "Fira Code", monospace`;
         for (const tok of line.tokens) {
           if (!tok.text) continue;
           ctx.fillStyle = tok.color;
@@ -281,10 +284,13 @@ export async function exportVideoToWebm(
         }
 
         if (line.isActive) {
-          ctx.shadowBlur = 0;
-          ctx.fillStyle = state.cursorColor;
+          const isTw = project.cameraMode === 'typewriter';
+          ctx.shadowBlur = isTw ? 12 * scaleFactor : 0;
+          ctx.shadowColor = state.accentGlowColor;
+          ctx.fillStyle = isTw ? state.accentGlowColor : state.cursorColor;
           const ch = fontSize * 1.2;
-          ctx.fillRect(cursorX + 2, y - ch / 2, Math.max(2, 4 * scaleFactor), ch);
+          const cw = isTw ? Math.max(6, 14 * scaleFactor) : Math.max(2, 4 * scaleFactor);
+          ctx.fillRect(cursorX + 3, y - ch / 2, cw, ch);
         }
         ctx.restore();
       }
@@ -301,10 +307,10 @@ export async function exportVideoToWebm(
       const isPostDrop = state.dark > 0.5;
 
       ctx.save();
-      ctx.translate(leftPx + originX, topPx + originY);
-      ctx.scale(state.zoom, state.zoom);
+      ctx.translate(leftPx + originX + panX, topPx + originY + panY);
+      ctx.scale(animZoom, animZoom);
       ctx.rotate(tiltRad);
-      ctx.transform(Math.cos(turnRad), Math.sin(turnRad) * 0.14, 0, 0.985, 0, 0);
+      ctx.transform(Math.cos(turnRad), Math.sin(turnRad) * 0.16, 0, 0.98, 0, 0);
       ctx.translate(-originX, -originY);
 
       const lineHeight = project.lineHeight * scaleFactor;
@@ -312,7 +318,7 @@ export async function exportVideoToWebm(
       ctx.translate(0, -state.scrollOffset * lineHeight);
 
       // Minimal floating filename pill
-      ctx.font = `500 ${Math.round(24 * scaleFactor)}px "JetBrains Mono", monospace`;
+      ctx.font = `500 ${Math.round(24 * scaleFactor)}px "Fira Code", monospace`;
       const pillTextW = ctx.measureText(project.fileName).width;
       const pillW = pillTextW + 58 * scaleFactor;
       const pillH = 44 * scaleFactor;
@@ -335,7 +341,7 @@ export async function exportVideoToWebm(
 
       const rowW = 940 * scaleFactor;
       for (const line of state.visibleLines) {
-        const topY = line.index * lineHeight;
+        const topY = line.index * lineHeight + line.offsetY * scaleFactor;
         const y = topY + lineHeight * 0.5;
         ctx.save();
         ctx.globalAlpha = line.opacity;
@@ -351,14 +357,14 @@ export async function exportVideoToWebm(
           ctx.fillRect(0, topY + 6 * scaleFactor, 4 * scaleFactor, lineHeight - 12 * scaleFactor);
         }
 
-        ctx.font = `500 ${Math.round(23 * scaleFactor)}px "JetBrains Mono", monospace`;
+        ctx.font = `500 ${Math.round(23 * scaleFactor)}px "Fira Code", monospace`;
         ctx.fillStyle = line.isActive ? state.cursorColor : state.commentColor;
         ctx.textAlign = 'right';
         ctx.fillText(String(line.index + 1), 54 * scaleFactor, y);
         ctx.textAlign = 'left';
 
         let cursorX = 76 * scaleFactor;
-        ctx.font = `500 ${Math.round(fontSize)}px "JetBrains Mono", monospace`;
+        ctx.font = `500 ${Math.round(fontSize)}px "Fira Code", monospace`;
         for (const tok of line.tokens) {
           if (!tok.text) continue;
           ctx.fillStyle = tok.color;
@@ -372,10 +378,13 @@ export async function exportVideoToWebm(
           cursorX += ctx.measureText(tok.text).width;
         }
         if (line.isActive) {
-          ctx.shadowBlur = 0;
-          ctx.fillStyle = isPostDrop ? state.accentGlowColor : state.cursorColor;
+          const isTw = project.cameraMode === 'typewriter';
+          ctx.shadowBlur = isTw ? 12 * scaleFactor : 0;
+          ctx.shadowColor = state.accentGlowColor;
+          ctx.fillStyle = isTw || isPostDrop ? state.accentGlowColor : state.cursorColor;
           const ch = fontSize * 1.18;
-          ctx.fillRect(cursorX + 3, y - ch / 2, Math.max(2, 4 * scaleFactor), ch);
+          const cw = isTw ? Math.max(6, 14 * scaleFactor) : Math.max(2, 4 * scaleFactor);
+          ctx.fillRect(cursorX + 3, y - ch / 2, cw, ch);
         }
         ctx.restore();
       }

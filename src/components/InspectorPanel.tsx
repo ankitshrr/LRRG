@@ -1,14 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   Copy,
   Crosshair,
+  FileText,
   Loader2,
   Mic,
   Plus,
   Sparkles,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import {
   BACKDROP_STYLES,
@@ -42,6 +44,7 @@ interface InspectorPanelProps {
   onRecordTap: () => void;
   onAutoSyncLyrics: () => void;
   onTranscribeLyrics: () => void;
+  onSyncManualLyrics: (manualLyrics: string) => Promise<boolean>;
   onSelectPreset: (preset: SongPreset) => void;
   onSelectCameraPreset: (presetId: string | null) => void;
   onUpdateProject: (patch: Partial<VideoProject>) => void;
@@ -60,6 +63,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onRecordTap,
   onAutoSyncLyrics,
   onTranscribeLyrics,
+  onSyncManualLyrics,
   onSelectPreset,
   onSelectCameraPreset,
   onUpdateProject,
@@ -68,6 +72,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const [tab, setTab] = useState<InspectorTab>('lines');
   const [durationDraft, setDurationDraft] = useState(String(project.duration));
   const [dropDraft, setDropDraft] = useState(String(project.drop));
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualText, setManualText] = useState('');
+  const manualFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setDurationDraft(String(project.duration));
@@ -159,6 +166,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const updateCamera = (index: number, patch: Partial<CameraKeyframe>) => {
     onSelectCameraPreset(null);
     onUpdateProject({
+      cameraMode: 'choreography',
       camera: project.camera.map((c, i) => (i === index ? { ...c, ...patch } : c)),
     });
   };
@@ -169,6 +177,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     const last = sorted[sorted.length - 1];
     const nextT = last ? Number(Math.min(project.duration, last.t + 2).toFixed(1)) : 0;
     onUpdateProject({
+      cameraMode: 'choreography',
       camera: [...project.camera, { t: nextT, zoom: 0.9, turn: 6, tilt: 2 }],
     });
   };
@@ -176,12 +185,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const deleteCamera = (index: number) => {
     if (project.camera.length <= 2) return;
     onSelectCameraPreset(null);
-    onUpdateProject({ camera: project.camera.filter((_, i) => i !== index) });
+    onUpdateProject({
+      cameraMode: 'choreography',
+      camera: project.camera.filter((_, i) => i !== index),
+    });
   };
 
   const isCameraPresetActive = (presetId: string): boolean => {
     const preset = VIRAL_CAMERA_PRESETS.find((p) => p.id === presetId);
     if (!preset) return false;
+    if ((preset.mode ?? 'choreography') !== (project.cameraMode ?? 'choreography')) {
+      return false;
+    }
+    if (preset.mode === 'typewriter') {
+      return true;
+    }
     const scaled = scaleCameraPreset(preset.points, project.duration, project.drop);
     if (scaled.length !== project.camera.length) return false;
     return scaled.every(
@@ -220,6 +238,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 onSelectCameraPreset(preset.id);
                 onUpdateProject({
                   stageTemplate: nextTemplate,
+                  cameraMode: preset.mode ?? 'choreography',
                   camera: scaleCameraPreset(preset.points, project.duration, project.drop),
                 });
               } else {
@@ -411,6 +430,82 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
               </div>
 
+              <div className="rounded-lg bg-[#0B0E14] border border-white/[0.07] p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-slate-200">Manual Lyrics → Python & Sync</div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      Paste exact lyrics if auto-detect misheard words
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setManualOpen((v) => !v)}
+                    className={`h-7 px-2.5 rounded-md text-xs font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap border ${
+                      manualOpen
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        : 'bg-white/[0.05] border-white/10 text-slate-200 hover:bg-white/[0.1]'
+                    }`}
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>{manualOpen ? 'Close' : 'Paste Lyrics'}</span>
+                  </button>
+                </div>
+
+                {manualOpen && (
+                  <div className="space-y-2 pt-1 border-t border-white/[0.06]">
+                    <textarea
+                      rows={5}
+                      value={manualText}
+                      onChange={(e) => setManualText(e.target.value)}
+                      placeholder={'One sung line per row, e.g.:\nMaybe it\'s the way you say my name\nMaybe it\'s the way you play your game'}
+                      className="w-full p-2 rounded-md bg-[#141A26] border border-white/10 text-xs text-slate-100 leading-relaxed focus:outline-none focus:border-emerald-500 resize-y"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <input
+                        ref={manualFileRef}
+                        type="file"
+                        accept=".txt,.lrc,text/plain"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            const txt = await file.text();
+                            setManualText(txt);
+                          }
+                          e.target.value = '';
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => manualFileRef.current?.click()}
+                        className="h-7 px-2.5 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[11px] text-slate-300 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <Upload className="w-3 h-3" />
+                        <span>Load .txt/.lrc</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isAutoSyncing || !manualText.trim()}
+                        onClick={() => {
+                          void onSyncManualLyrics(manualText).then((ok) => {
+                            if (ok) setManualOpen(false);
+                          });
+                        }}
+                        className="h-7 px-3 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        {isAutoSyncing ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isAutoSyncing ? 'Syncing...' : hasAudio ? 'Convert to Python & Sync' : 'Convert to Python'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {isAutoSyncing && (
                 <div className="flex items-center gap-2 p-2.5 rounded-lg bg-blue-500/15 border border-blue-500/40 text-xs text-blue-200">
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-blue-400" />
@@ -596,7 +691,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           <>
             <div className="space-y-2">
               <div className="text-xs font-medium text-slate-300">Camera Choreography Presets</div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-3 gap-1.5">
                 {VIRAL_CAMERA_PRESETS.map((preset) => {
                   const active = isCameraPresetActive(preset.id);
                   return (
@@ -606,17 +701,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       onClick={() => {
                         onSelectCameraPreset(preset.id);
                         onUpdateProject({
+                          cameraMode: preset.mode ?? 'choreography',
                           camera: scaleCameraPreset(preset.points, project.duration, project.drop),
                         });
                       }}
-                      className={`p-2 rounded-md border text-left transition-colors cursor-pointer ${
+                      title={preset.tag}
+                      className={`h-8 px-2 rounded-md border text-center transition-colors cursor-pointer flex items-center justify-center ${
                         active
-                          ? 'bg-blue-500/10 border-blue-500/50 text-white'
+                          ? 'bg-blue-500/15 border-blue-500/50 text-white'
                           : 'bg-[#0B0E14] hover:bg-white/[0.08] border-white/10 text-slate-200'
                       }`}
                     >
-                      <div className="text-xs font-medium truncate">{preset.label}</div>
-                      <div className="text-[10px] font-mono text-slate-400 mt-0.5">{preset.tag}</div>
+                      <span className="text-xs font-medium truncate">{preset.label}</span>
                     </button>
                   );
                 })}

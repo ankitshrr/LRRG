@@ -54,9 +54,32 @@ function levenshtein(a: string, b: string): number {
   return dp[n];
 }
 
+const LYRIC_EQUIVALENTS: Record<string, string[]> = {
+  cause: ['because', 'cos', 'cuz'],
+  cos: ['because', 'cause'],
+  gonna: ['going', 'gona'],
+  wanna: ['want', 'wana'],
+  gotta: ['got', 'gota'],
+  til: ['until', 'till'],
+  till: ['until', 'til'],
+  ya: ['you'],
+  em: ['them'],
+  im: ['i', 'am', 'iam'],
+  ive: ['i', 'have', 'ihave'],
+  ill: ['i', 'will'],
+  id: ['i', 'would'],
+  youre: ['you', 'are'],
+  youd: ['you', 'would'],
+  youve: ['you', 'have'],
+  aint: ['is', 'are', 'am', 'not'],
+};
+
 function wordSimilarity(a: string, b: string): number {
   if (!a || !b) return 0;
   if (a === b) return 1;
+  if (LYRIC_EQUIVALENTS[a]?.includes(b) || LYRIC_EQUIVALENTS[b]?.includes(a)) {
+    return 0.88;
+  }
   if (a.length >= 3 && b.length >= 3 && (a.startsWith(b) || b.startsWith(a))) {
     return 0.82;
   }
@@ -132,21 +155,29 @@ export function alignLinesToWhisperWords(
   words: WhisperWord[],
   segments: WhisperSegment[],
   duration: number,
+  matchTextOverrides?: string[],
+  vocalCurve?: number[],
 ): CodeLine[] {
   const nonBlankEntries = lines
-    .map((line, index) => ({
-      index,
-      line,
-      tokens: extractSpokenWords(line.code),
-      charWeight: Math.max(3, line.code.trim().length),
-    }))
+    .map((line, index) => {
+      const matchSrc =
+        matchTextOverrides && typeof matchTextOverrides[index] === 'string' && matchTextOverrides[index].trim()
+          ? matchTextOverrides[index]
+          : line.code;
+      return {
+        index,
+        line,
+        tokens: extractSpokenWords(matchSrc),
+        charWeight: Math.max(3, line.code.trim().length),
+      };
+    })
     .filter((entry) => entry.line.code.trim().length > 0);
 
   if (nonBlankEntries.length === 0) {
     return lines.map((l) => ({ ...l }));
   }
 
-  const cleanWords = words
+  const rawSorted = words
     .map((w) => ({
       norm: extractSpokenWords(w.word)[0] ?? '',
       start: Math.max(0, w.start),
@@ -154,6 +185,22 @@ export function alignLinesToWhisperWords(
     }))
     .filter((w) => w.norm.length > 0)
     .sort((a, b) => a.start - b.start);
+
+  const cleanWords = rawSorted.map((w, idx) => {
+    const next = rawSorted[idx + 1];
+    const hasImmediateNextWord = Boolean(next && next.start - w.end <= 0.15);
+    // Only trim over-long leading pauses on words leading directly into the next word (e.g. "And: 6.40..8.62 -> I'm: 8.62");
+    // keep true start of held final notes (e.g. "stay: 2.90..4.50" before a break).
+    const trimmedStart =
+      hasImmediateNextWord && w.end - w.start > 0.85
+        ? Math.max(w.start, w.end - 0.5)
+        : w.start;
+    return {
+      norm: w.norm,
+      start: trimmedStart,
+      end: w.end,
+    };
+  });
 
   // Build flat query token list
   const flatTokens: Array<{ entryPos: number; token: string }> = [];
@@ -170,8 +217,8 @@ export function alignLinesToWhisperWords(
   const matchedWordsPerEntry: number[][] = nonBlankEntries.map(() => []);
 
   if (M > 0 && N > 0) {
-    const GAP_QUERY = -0.45; // skip a query token (e.g. Python keyword not sung)
-    const GAP_WORD = -0.18; // skip an extra sung word
+    const GAP_QUERY = -0.48; // skip a query token (e.g. Python keyword not sung)
+    const GAP_WORD = -0.35; // avoid jumping far across pauses to steal common words
 
     const cols = N + 1;
     const dp = new Float32Array((M + 1) * cols);
@@ -245,7 +292,7 @@ export function alignLinesToWhisperWords(
       if (sim < 0.85 || only.norm.length <= 2) return null;
     }
 
-    const maxExpectedSpan = Math.max(3.5, tokenCount * 0.9);
+    const maxExpectedSpan = Math.max(2.6, tokenCount * 0.72);
     let bestLeft = 0;
     let bestRight = sorted.length - 1;
 
@@ -269,27 +316,49 @@ export function alignLinesToWhisperWords(
 
     const first = cleanWords[sorted[bestLeft]];
     const last = cleanWords[sorted[bestRight]];
-    const start = first.start;
+    // Lead slightly (-0.05s) on acoustic onset so the first visible letter appears on the sung syllable
+    const start = Math.max(0, first.start - 0.05);
+    // Cap held final vowel/vibrato (> 0.55s) so typing completes on the word rather than trailing 1.5s late
+    const effectiveLastEnd =
+      last.end - last.start > 0.55
+        ? Math.min(last.end, last.start + 0.45)
+        : last.end;
     const minVisibleDur = Math.min(1.4, Math.max(0.45, nonBlankEntries[entryPos].charWeight * 0.04));
-    const end = Math.max(last.end, start + minVisibleDur);
+    const end = Math.max(effectiveLastEnd, start + minVisibleDur);
     return { start, end };
   });
 
-  // Determine overall active vocal window from Whisper segments or words
+  // Determine overall active vocal window — prefer exact first word onset over Whisper segment padding
   const segStart =
-    segments.length > 0
-      ? Math.max(0, segments[0].start)
-      : cleanWords.length > 0
-        ? cleanWords[0].start
+    cleanWords.length > 0
+      ? Math.max(
+          0,
+          (segments.length > 0 ? Math.max(segments[0].start, cleanWords[0].start) : cleanWords[0].start) -
+            0.05,
+        )
+      : segments.length > 0
+        ? Math.max(0, segments[0].start)
         : 0;
   const segEnd =
-    segments.length > 0
-      ? Math.min(duration, segments[segments.length - 1].end)
-      : cleanWords.length > 0
-        ? Math.min(duration, cleanWords[cleanWords.length - 1].end)
+    cleanWords.length > 0
+      ? Math.min(duration, cleanWords[cleanWords.length - 1].end)
+      : segments.length > 0
+        ? Math.min(duration, segments[segments.length - 1].end)
         : duration;
   const windowStart = Math.min(duration - 0.5, Math.max(0, segStart));
   const windowEnd = Math.max(windowStart + 1, Math.min(duration, segEnd || duration));
+
+  // Ensure line 0 locks cleanly onto the first real sung word onset when unanchored
+  if (anchors[0] === null && cleanWords.length > 0) {
+    const firstWordStart = Math.max(0, cleanWords[0].start - 0.05);
+    const nextAnchorStart = anchors.find((a, i) => i > 0 && a !== null)?.start;
+    const estEnd = nextAnchorStart
+      ? Math.min(nextAnchorStart - 0.08, firstWordStart + 2.4)
+      : Math.min(duration, firstWordStart + 1.8);
+    if (estEnd > firstWordStart + 0.3) {
+      anchors[0] = { start: firstWordStart, end: estEnd };
+    }
+  }
 
   // Fill any unanchored runs smoothly between nearest anchors (or active vocal window)
   const resolved: Array<{ start: number; end: number }> = anchors.map((a) =>
@@ -319,8 +388,25 @@ export function alignLinesToWhisperWords(
       .slice(runStart, runEnd)
       .reduce((sum, e) => sum + e.charWeight, 0);
 
-    let cursor = leftBound;
-    const span = Math.max(0.4, rightBound - leftBound);
+    // If vocalCurve is provided, skip leading instrumental silence in [leftBound, rightBound]
+    let activeStart = leftBound;
+    if (Array.isArray(vocalCurve) && vocalCurve.length >= 10) {
+      const sortedV = [...vocalCurve].sort((a, b) => a - b);
+      const floor = sortedV[Math.floor(sortedV.length * 0.2)];
+      const p75 = sortedV[Math.floor(sortedV.length * 0.75)] ?? sortedV[sortedV.length - 1] ?? 1;
+      const vThresh = Math.max(0.12, floor * 1.4, p75 * 0.3);
+      const bin0 = Math.max(0, Math.floor(leftBound * 10));
+      const bin1 = Math.min(vocalCurve.length - 1, Math.floor((rightBound - 0.3) * 10));
+      for (let b = bin0; b <= bin1; b++) {
+        if (vocalCurve[b] >= vThresh) {
+          activeStart = Math.max(leftBound, b * 0.1);
+          break;
+        }
+      }
+    }
+
+    let cursor = activeStart;
+    const span = Math.max(0.4, rightBound - activeStart);
     for (let k = runStart; k < runEnd; k++) {
       const share = (nonBlankEntries[k].charWeight / Math.max(1, totalWeight)) * span;
       const lineStart = cursor;
@@ -340,9 +426,9 @@ export function alignLinesToWhisperWords(
 }
 
 /**
- * Local fallback when speech-to-text is unavailable: detects active vocal regions
- * from the 250–3500 Hz vocal energy curve (0.1s per sample) and distributes lines
- * proportionally by character length across active singing segments.
+ * Local fallback when speech-to-text is unavailable: detects active vocal islands
+ * from the vocal energy curve (0.1s per sample) and distributes lines strictly inside
+ * active singing windows so instrumental breaks stay paused.
  */
 export function alignLinesToVocalEnergy(
   lines: CodeLine[],
@@ -361,38 +447,68 @@ export function alignLinesToVocalEnergy(
     return lines.map((l) => ({ ...l }));
   }
 
-  // Find active vocal region bounds from vocalCurve (10 Hz -> 0.1s per bin)
-  let startSec = 0;
-  let endSec = Math.max(1, duration - 0.3);
-
+  // Build active vocal islands from vocalCurve (10 Hz -> 0.1s per bin)
+  const islands: Array<{ start: number; end: number }> = [];
   if (vocalCurve.length >= 10) {
     const sorted = [...vocalCurve].sort((a, b) => a - b);
     const floor = sorted[Math.floor(sorted.length * 0.2)];
-    const threshold = Math.max(0.18, floor * 1.45);
+    const p75 = sorted[Math.floor(sorted.length * 0.75)] ?? sorted[sorted.length - 1] ?? 1;
+    const threshold = Math.max(0.14, floor * 1.45, p75 * 0.35);
 
-    const firstActive = vocalCurve.findIndex((v) => v >= threshold);
-    let lastActive = -1;
-    for (let i = vocalCurve.length - 1; i >= 0; i--) {
-      if (vocalCurve[i] >= threshold) {
-        lastActive = i;
-        break;
+    let inIsland = false;
+    let islandStart = 0;
+    for (let i = 0; i < vocalCurve.length; i++) {
+      const active = vocalCurve[i] >= threshold;
+      if (active && !inIsland) {
+        inIsland = true;
+        islandStart = i * 0.1;
+      } else if (!active && inIsland) {
+        inIsland = false;
+        islands.push({ start: islandStart, end: i * 0.1 });
       }
     }
-    if (firstActive >= 0 && lastActive > firstActive + 4) {
-      startSec = Math.max(0, firstActive * 0.1);
-      endSec = Math.min(duration - 0.1, (lastActive + 1) * 0.1);
+    if (inIsland) {
+      islands.push({ start: islandStart, end: Math.min(duration - 0.1, vocalCurve.length * 0.1) });
     }
   }
 
-  const usableSpan = Math.max(2, endSec - startSec);
+  // Merge islands separated by short breaths (< 0.7s) and drop tiny spikes (< 0.35s)
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const isl of islands) {
+    const prev = merged[merged.length - 1];
+    if (prev && isl.start - prev.end < 0.7) {
+      prev.end = isl.end;
+    } else {
+      merged.push({ ...isl });
+    }
+  }
+  const activeRegions = merged.filter((r) => r.end - r.start >= 0.35);
+
+  if (activeRegions.length === 0) {
+    activeRegions.push({ start: 0, end: Math.max(1, duration - 0.3) });
+  }
+
+  const totalSpan = activeRegions.reduce((sum, r) => sum + (r.end - r.start), 0);
   const totalWeight = nonBlankEntries.reduce((sum, e) => sum + e.weight, 0);
 
   const updated = lines.map((l) => ({ ...l }));
-  let cursor = startSec;
+  let regionIdx = 0;
+  let cursor = activeRegions[0].start;
+
   for (const entry of nonBlankEntries) {
-    const slice = (entry.weight / totalWeight) * usableSpan;
+    const targetDur = Math.max(0.32, (entry.weight / totalWeight) * totalSpan);
+    while (
+      regionIdx < activeRegions.length - 1 &&
+      activeRegions[regionIdx].end - cursor < Math.min(0.35, targetDur * 0.5)
+    ) {
+      regionIdx++;
+      cursor = activeRegions[regionIdx].start;
+    }
+    const region = activeRegions[regionIdx];
+    const avail = Math.max(0.3, region.end - cursor);
+    const slice = Math.min(avail, targetDur);
     updated[entry.index].start = cursor;
-    updated[entry.index].end = cursor + Math.max(0.3, slice * 0.85);
+    updated[entry.index].end = cursor + Math.max(0.28, slice * 0.85);
     cursor += slice;
   }
 

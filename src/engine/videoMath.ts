@@ -55,6 +55,7 @@ export interface VideoProject {
   mood: ThemeMoodId;
   stageTemplate: StageTemplateId;
   backdropStyle: BackdropStyleId;
+  cameraMode?: 'choreography' | 'typewriter';
   lines: CodeLine[];
   camera: CameraKeyframe[];
 }
@@ -71,6 +72,7 @@ export interface RenderedLineState {
   code: string;
   typedChars: number;
   opacity: number;
+  offsetY: number;
   blurPx: number;
   isActive: boolean;
   tokens: Array<{
@@ -96,6 +98,8 @@ export interface FrameState {
   zoom: number;
   turn: number;
   tilt: number;
+  panX: number;
+  panY: number;
   scrollOffset: number;
   activeLineIndex: number;
   activeCol: number;
@@ -379,6 +383,108 @@ export function computeFrameState(t: number, project: VideoProject): FrameState 
     0,
   );
 
+  // Typewriter camera tracking: smoothly follow typing left -> right and carriage-return between lines
+  let zoom = camVal('zoom', 1);
+  let turn = camVal('turn', -8);
+  let tilt = camVal('tilt', -3);
+  let panX = -turn * 2.4;
+  let panY = tilt * 3.0;
+
+  if (project.cameraMode === 'typewriter') {
+    const cursorTimes: number[] = [];
+    const cursorCharCols: number[] = [];
+
+    lines.forEach((line) => {
+      if (!line.code.trim()) return;
+      const lead = line.code.length - line.code.trimStart().length;
+      const s = line.start;
+      const e = Math.max(s + 0.25, line.end);
+
+      if (cursorTimes.length === 0 || s > cursorTimes[cursorTimes.length - 1] + 0.02) {
+        cursorTimes.push(s);
+        cursorCharCols.push(lead);
+      }
+      if (e > cursorTimes[cursorTimes.length - 1] + 0.02) {
+        cursorTimes.push(e);
+        cursorCharCols.push(line.code.length);
+      }
+    });
+
+    const sampleColChars = (sampleT: number) =>
+      cursorTimes.length >= 2
+        ? interpolate(sampleT, cursorTimes, cursorCharCols, { clamp: true })
+        : 4;
+
+    // 13-tap raised-cosine (Hann) low-pass filter spanning [-0.42s, +0.30s]
+    // Eliminates diagonal snap on line returns so camera glides like butter
+    const offsets = [-0.42, -0.36, -0.3, -0.24, -0.18, -0.12, -0.06, 0, 0.06, 0.12, 0.18, 0.24, 0.3];
+    const hannWeights = offsets.map((_, idx) => {
+      const u = (idx / (offsets.length - 1)) * 2 - 1; // -1..1
+      return 0.5 * (1 + Math.cos(Math.PI * u));
+    });
+    const wSum = hannWeights.reduce((a, b) => a + b, 0);
+
+    let smoothColChars = 0;
+    for (let k = 0; k < offsets.length; k++) {
+      smoothColChars += sampleColChars(t + offsets[k]) * (hannWeights[k] / wSum);
+    }
+
+    // Smooth vertical row progression with wide ease-in-out transitions
+    const nonBlankLines = lines.filter((l) => l.code.trim().length > 0);
+    const smoothRow = nonBlankLines.slice(1).reduce(
+      (acc, l) =>
+        acc +
+        interpolate(t, [l.start - 0.4, l.start + 0.4], [0, 1], {
+          clamp: true,
+          easing: easeInOutSin,
+        }),
+      0,
+    );
+
+    const baseZoom = camVal('zoom', 1.38);
+    zoom = clamp(Math.max(1.32, baseZoom), 1.24, 1.52) + dark * 0.05;
+
+    const charW = project.fontSize * 0.6;
+    const colNorm = clamp((smoothColChars - 4) / 26, 0, 1);
+    turn = 5 - colNorm * 10;
+    tilt = -1.2 + colNorm * 2.4;
+
+    if (isVsCode) {
+      const winLeft = 96;
+      const winTop = 360;
+      const ox = 444;
+      const oy = 570;
+      const anchorRow = project.stageTemplate === 'vscode-terminal' ? 2.5 : 3.5;
+      const vsScrollY = Math.min(0, (anchorRow - scrollOffset) * project.lineHeight);
+
+      const localX = 162 + smoothColChars * charW;
+      const localY =
+        220 + vsScrollY + smoothRow * project.lineHeight + project.lineHeight * 0.5;
+
+      // Clamp panX so the VS Code window never drifts awkwardly off-edge showing empty margins
+      const rawPanX = 530 - (winLeft + ox) - (localX - ox) * zoom;
+      const rawPanY = 830 - (winTop + oy) - (localY - oy) * zoom;
+      panX = clamp(rawPanX, -150, 135);
+      panY = clamp(rawPanY, -90, 210);
+    } else {
+      const winLeft = 84;
+      const winTop = 780;
+      const ox = 420;
+      const oy = 60;
+
+      const localX = 72 + smoothColChars * charW;
+      const localY =
+        -scrollOffset * project.lineHeight +
+        smoothRow * project.lineHeight +
+        project.lineHeight * 0.5;
+
+      const rawPanX = 530 - (winLeft + ox) - (localX - ox) * zoom;
+      const rawPanY = 840 - (winTop + oy) - (localY - oy) * zoom;
+      panX = clamp(rawPanX, -190, 160);
+      panY = clamp(rawPanY, -120, 120);
+    }
+  }
+
   const visibleLines: RenderedLineState[] = [];
   let activeCol = 1;
 
@@ -403,7 +509,16 @@ export function computeFrameState(t: number, project: VideoProject): FrameState 
 
     let remaining = typedCount;
     const age = Math.max(0, scrollOffset - i - 1);
-    const opacity = Math.max(0.18, 1 - age * 0.18);
+    const enterProgress = interpolate(t, [line.start, line.start + 0.24], [0, 1], {
+      clamp: true,
+      easing: easeInOutSin,
+    });
+    const enterOpacity = interpolate(t, [line.start, line.start + 0.12], [0.5, 1], {
+      clamp: true,
+      easing: easeInOutSin,
+    });
+    const offsetY = (1 - enterProgress) * -22;
+    const opacity = Math.max(0.18, 1 - age * 0.18) * enterOpacity;
     const blurPx = Math.min(4.5, age * 1.1);
 
     const colored = colorizeCode(line.code, palette);
@@ -423,6 +538,7 @@ export function computeFrameState(t: number, project: VideoProject): FrameState 
       code: line.code,
       typedChars: typedCount,
       opacity,
+      offsetY,
       blurPx,
       isActive: i === activeLineIndex,
       tokens,
@@ -453,9 +569,11 @@ export function computeFrameState(t: number, project: VideoProject): FrameState 
     cursorColor: isVsCode
       ? pick(['#D4D4D4', palette.tokens.plain[1]])
       : pick(palette.tokens.plain),
-    zoom: camVal('zoom', 1),
-    turn: camVal('turn', -8),
-    tilt: camVal('tilt', -3),
+    zoom,
+    turn,
+    tilt,
+    panX,
+    panY,
     scrollOffset,
     activeLineIndex,
     activeCol,
@@ -595,6 +713,7 @@ export const DURATION = ${project.duration};
 export const DROP = ${project.drop};
 export const STAGE_TEMPLATE = '${project.stageTemplate}';
 export const BACKDROP_STYLE = '${project.backdropStyle}';
+export const CAMERA_MODE = '${project.cameraMode ?? 'choreography'}';
 
 export const LINES = [
 ${escapedLines}
@@ -618,12 +737,12 @@ import {
   staticFile,
   useCurrentFrame,
 } from 'remotion';
-import {LINES, DROP, CAMERA, FILE_NAME} from './lyrics';
+import {LINES, DROP, CAMERA, FILE_NAME, CAMERA_MODE} from './lyrics';
 
-const FONT = 'JetBrains Mono';
+const FONT = 'Fira Code';
 loadFont({
   family: FONT,
-  url: staticFile('fonts/JetBrainsMono-Medium.ttf'),
+  url: staticFile('fonts/FiraCode-Medium.ttf'),
   weight: '500',
 });
 
@@ -694,6 +813,61 @@ export const Video = () => {
     0,
   );
 
+  const cursorTimes: number[] = [];
+  const cursorCharCols: number[] = [];
+  if (CAMERA_MODE === 'typewriter') {
+    LINES.forEach((b) => {
+      if (!b.code.trim()) return;
+      const lead = b.code.length - b.code.trimStart().length;
+      const s = b.start;
+      const e = Math.max(s + 0.25, b.end);
+      if (cursorTimes.length === 0 || s > cursorTimes[cursorTimes.length - 1] + 0.02) {
+        cursorTimes.push(s);
+        cursorCharCols.push(lead);
+      }
+      if (e > cursorTimes[cursorTimes.length - 1] + 0.02) {
+        cursorTimes.push(e);
+        cursorCharCols.push(b.code.length);
+      }
+    });
+  }
+  const sampleTwCol = (sampleT: number) =>
+    CAMERA_MODE === 'typewriter' && cursorTimes.length >= 2
+      ? interpolate(sampleT, cursorTimes, cursorCharCols, clamp)
+      : 4;
+  const twOffsets = [-0.42, -0.36, -0.3, -0.24, -0.18, -0.12, -0.06, 0, 0.06, 0.12, 0.18, 0.24, 0.3];
+  const twHann = twOffsets.map((_, idx) => {
+    const u = (idx / (twOffsets.length - 1)) * 2 - 1;
+    return 0.5 * (1 + Math.cos(Math.PI * u));
+  });
+  const twWSum = twHann.reduce((a, b) => a + b, 0);
+  let smoothColChars = 0;
+  for (let k = 0; k < twOffsets.length; k++) {
+    smoothColChars += sampleTwCol(t + twOffsets[k]) * (twHann[k] / twWSum);
+  }
+  const smoothRow =
+    CAMERA_MODE === 'typewriter'
+      ? LINES.filter((b) => b.code.trim().length > 0)
+          .slice(1)
+          .reduce((acc, b) => acc + interpolate(t, [b.start - 0.4, b.start + 0.4], [0, 1], smooth), 0)
+      : 0;
+  const camZoom =
+    CAMERA_MODE === 'typewriter'
+      ? Math.min(1.52, Math.max(1.32, camera('zoom'))) + dark * 0.05
+      : camera('zoom');
+  const colNorm = Math.min(1, Math.max(0, (smoothColChars - 4) / 26));
+  const camTurn = CAMERA_MODE === 'typewriter' ? 5 - colNorm * 10 : camera('turn');
+  const camTilt = CAMERA_MODE === 'typewriter' ? -1.2 + colNorm * 2.4 : camera('tilt');
+  const charW = FONT_SIZE * 0.6;
+  const camPanX =
+    CAMERA_MODE === 'typewriter'
+      ? ${useVsCodeFrame ? 'Math.max(-150, Math.min(135, 530 - (70 + 470) - ((162 + smoothColChars * charW) - 470) * camZoom))' : 'Math.max(-190, Math.min(160, 530 - (84 + 420) - ((72 + smoothColChars * charW) - 420) * camZoom))'}
+      : -camTurn * 2.4;
+  const camPanY =
+    CAMERA_MODE === 'typewriter'
+      ? ${useVsCodeFrame ? 'Math.max(-90, Math.min(210, 830 - (360 + 570) - ((156 + Math.min(0, (3.5 - scroll) * LINE_HEIGHT) + smoothRow * LINE_HEIGHT + LINE_HEIGHT * 0.5) - 570) * camZoom))' : 'Math.max(-120, Math.min(120, 840 - (780 + 60) - ((-scroll * LINE_HEIGHT + smoothRow * LINE_HEIGHT + LINE_HEIGHT * 0.5) - 60) * camZoom))'}
+      : camTilt * 3.0;
+
   return (
     <AbsoluteFill
       style={{
@@ -710,7 +884,7 @@ export const Video = () => {
             'radial-gradient(circle at 50% 45%, ${palette.radialGlow} 0%, transparent 62%)',
         }}
       />
-      <AbsoluteFill style={{perspective: 1200}}>
+      <AbsoluteFill style={{perspective: 960}}>
         <div
           style={{
             position: 'absolute',
@@ -725,10 +899,11 @@ export const Video = () => {
             boxShadow: ${useVsCodeFrame ? "'0 40px 100px rgba(0,0,0,0.45)'" : "'none'"},
             transformOrigin: '${useVsCodeFrame ? '470px 570px' : '420px 60px'}',
             transform: [
-              \`scale(\${camera('zoom')})\`,
-              'rotateX(10deg)',
-              \`rotateY(\${camera('turn')}deg)\`,
-              \`rotateZ(\${camera('tilt')}deg)\`,
+              \`translate3d(\${camPanX}px, \${camPanY}px, 0)\`,
+              \`scale(\${camZoom + flash * 0.06})\`,
+              \`rotateX(\${11 - (camZoom - 0.85) * 16}deg)\`,
+              \`rotateY(\${camTurn}deg)\`,
+              \`rotateZ(\${camTilt}deg)\`,
             ].join(' '),
           }}
         >
@@ -795,6 +970,8 @@ export const Video = () => {
                     ),
                   );
               const age = Math.max(0, scroll - i - 1);
+              const enter = interpolate(t, [b.start, b.start + 0.24], [0, 1], smooth);
+              const enterOp = interpolate(t, [b.start, b.start + 0.12], [0.5, 1], smooth);
               return (
                 <div
                   key={i}
@@ -804,7 +981,8 @@ export const Video = () => {
                     alignItems: 'center',
                     whiteSpace: 'pre',
                     fontSize: FONT_SIZE,
-                    opacity: Math.max(0.18, 1 - age * 0.18),
+                    opacity: Math.max(0.18, 1 - age * 0.18) * enterOp,
+                    transform: \`translateY(\${((1 - enter) * -22).toFixed(1)}px)\`,
                     filter: \`blur(\${Math.min(4.5, age * 1.1)}px)\`,
                   }}
                 >
